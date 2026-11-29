@@ -10,6 +10,6 @@
 
 ## Progress
 - [x] Step 1: board + 32 named pieces, first-person movement, jump, piece collision, shoot ray stub
-- [ ] Step 2: Glock viewmodel + animations + muzzle flash
+- [x] Step 2: Glock viewmodel (Draw/Idle/Fire/Reload/ReloadEmpty), muzzle flash, tracers, sounds, 17+1 ammo, R to reload
 - [ ] Step 3: piece HP, damage, removal
 - [ ] Step 4: chess brain + clocks, animated bot moves

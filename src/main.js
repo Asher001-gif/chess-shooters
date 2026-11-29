@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { Gun, MAG } from './gun.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -71,11 +72,10 @@ const loader = new FBXLoader();
 const progress = {};
 const bar = document.querySelector('#bar i');
 const msg = document.getElementById('msg');
-function load(url) {
-  return new Promise((res, rej) => loader.load(url, res, (e) => {
-    if (e.total) { progress[url] = e.loaded / e.total; const v = Object.values(progress); bar.style.width = (100 * v.reduce((a, b) => a + b, 0) / 3) + '%'; }
-  }, rej));
-}
+const onProg = (url) => (e) => {
+  if (e.total) { progress[url] = e.loaded / e.total; const v = Object.values(progress); bar.style.width = (100 * v.reduce((a, b) => a + b, 0) / 4) + '%'; }
+};
+function load(url) { return new Promise((res, rej) => loader.load(url, res, onProg(url), rej)); }
 
 function setupBoard(obj) {
   obj.traverse((m) => {
@@ -111,29 +111,35 @@ async function loadAll() {
     load('assets/chess/White_Chess_Pieces.fbx'),
   ]);
   setupBoard(board); setupPieces(black, 'Black'); setupPieces(white, 'White');
+  gun = new Gun(innerWidth / innerHeight);
+  await gun.load('assets/Glock17/Glock17.fbx', onProg('gun'));
   scene.updateMatrixWorld(true);
   const v = new THREE.Vector3();
   for (const p of Object.values(pieces)) { p.mesh.getWorldPosition(v); p.square = worldToSquare(v); }
   console.log('Pieces:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
 }
 
+let gun = null;
+
 // ---------- player ----------
 const player = { pos: new THREE.Vector3(0, 0, 0), vy: 0, onGround: true, yaw: -Math.PI / 2, pitch: 0 };
 const keys = {};
-let locked = false;
+let locked = false, drawn = false, moving = false;
 const overlay = document.getElementById('overlay');
 const hud = document.getElementById('hud');
 
 addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
-  if (e.code === 'Digit5' || e.code === 'Numpad5') shoot();
+  if ((e.code === 'Digit5' || e.code === 'Numpad5') && !e.repeat) shoot();
+  if (e.code === 'KeyR' && locked) gun?.reload();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 overlay.addEventListener('click', () => { if (ready) renderer.domElement.requestPointerLock(); });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
+  if (locked && !drawn && gun) { drawn = true; gun.draw(); }
   if (!locked) msg.textContent = 'Paused — click to continue';
 });
 addEventListener('mousemove', (e) => {
@@ -142,18 +148,52 @@ addEventListener('mousemove', (e) => {
   player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - e.movementY * 0.0022));
 });
 addEventListener('mousedown', (e) => { if (locked && e.button === 0) shoot(); });
-addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); gun?.resize(innerWidth / innerHeight); });
 
-// Step 1 shoot stub: ray from the crosshair, report which piece it hits. (Gun + damage come in step 2/3.)
+// ---------- shooting ----------
 const ray = new THREE.Raycaster();
 let lastHit = '';
+const fx = [];                                   // short-lived tracers / sparks
+const sparkTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
+  const r = g.createRadialGradient(16, 16, 1, 16, 16, 16); r.addColorStop(0, '#fff'); r.addColorStop(0.4, '#ffc866'); r.addColorStop(1, 'rgba(255,120,0,0)');
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
+
+let actx = null, noise = null;
+function sfx(kind) {
+  actx ??= new (window.AudioContext || window.webkitAudioContext)();
+  const t = actx.currentTime, out = actx.createGain(); out.connect(actx.destination);
+  if (kind === 'click') {
+    const o = actx.createOscillator(); o.type = 'square'; o.frequency.value = 1500; o.connect(out);
+    out.gain.setValueAtTime(0.08, t); out.gain.exponentialRampToValueAtTime(0.001, t + 0.04); o.start(t); o.stop(t + 0.05); return;
+  }
+  if (!noise) { noise = actx.createBuffer(1, actx.sampleRate * 0.3, actx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const n = actx.createBufferSource(); n.buffer = noise; const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 3500;
+  n.connect(f); f.connect(out); out.gain.setValueAtTime(0.5, t); out.gain.exponentialRampToValueAtTime(0.001, t + 0.25); n.start(t);
+  const o = actx.createOscillator(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.15);
+  const og = actx.createGain(); og.gain.setValueAtTime(0.6, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.connect(og); og.connect(actx.destination); o.start(t); o.stop(t + 0.2);
+}
+
+function addFx(obj, life) { scene.add(obj); fx.push({ obj, life, max: life }); }
+
 function shoot() {
-  if (!locked) return;
+  if (!locked || !gun || !gun.ready) return;
+  if (!gun.fire()) { if (!gun.busy && gun.ammo <= 0) sfx('click'); return; }
+  sfx('shot');
+  player.pitch = Math.min(1.5, player.pitch + 0.012);          // small recoil
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
   const hit = ray.intersectObjects(pieceMeshes, false)[0];
+  const end = hit ? hit.point.clone() : ray.ray.at(80, new THREE.Vector3());
   lastHit = hit ? `hit ${hit.object.name} on ${pieces[hit.object.name].square}` : 'miss';
-  console.log(lastHit);
+  if (hit) onPieceHit(hit.object.name, hit);
+  // tracer from the muzzle to the impact point
+  const start = gun.muzzleWorld(camera);
+  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([start, end]), new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true }));
+  addFx(line, 0.08);
+  if (hit) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); sp.position.copy(end); sp.scale.setScalar(0.5); addFx(sp, 0.12); }
 }
+
+// Step 3 will turn this into HP / damage / removal.
+function onPieceHit(name, hit) { console.log('hit', name, pieces[name].square); }
 
 function step(dt) {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -162,6 +202,7 @@ function step(dt) {
   let dx = -sin * f + cos * r, dz = -cos * f - sin * r;
   const len = Math.hypot(dx, dz);
   if (len > 0) { dx = dx / len * SPEED * dt; dz = dz / len * SPEED * dt; }
+  moving = len > 0;
   player.pos.x += dx; player.pos.z += dz;
 
   // jump + gravity
@@ -198,11 +239,16 @@ function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (ready && locked) step(dt);
   updateCamera();
-  hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ${lastHit}` : '';
+  gun?.update(dt, moving && player.onGround && locked);
+  for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.life -= dt; const k = Math.max(0, f.life / f.max); if (f.obj.material) f.obj.material.opacity = k;
+    if (f.life <= 0) { scene.remove(f.obj); f.obj.geometry?.dispose(); f.obj.material.dispose(); fx.splice(i, 1); } }
+  hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload` : '';
+  renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
+  gun?.render(renderer);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => { ready = true; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
+loadAll().then(() => { ready = true; window.game = { gun, player, scene, camera }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
   .catch((e) => { msg.textContent = 'Failed to load assets: ' + e.message; console.error(e); });
