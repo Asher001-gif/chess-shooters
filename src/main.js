@@ -12,6 +12,7 @@ const S = SQ / SRC_SQ;              // FBX units -> metres
 const BOARD_CENTER_SRC = -2.445;    // board centre in FBX units (x and z)
 const EYE = 1.7, RADIUS = 0.35, SPEED = 6, JUMP = 6, GRAVITY = 16;
 const LIMIT = 4 * SQ + 0.4;         // walkable half-size (board + a little border)
+const PLAT = { x: 0, z: LIMIT + 0.6, y: 10, r: 3.5 };   // the flying platform you spawn on (overhangs the board edge)
 
 // ---- game balance (tune by playing) ----
 const PLAYER_SIDE = 'White';                       // hitting your own side = friendly fire
@@ -72,6 +73,17 @@ floor.rotation.x = -Math.PI / 2;
 floor.position.y = -52.2 * S;
 floor.receiveShadow = true;
 scene.add(floor);
+
+// flying platform: you spawn here, then jump down onto the board
+const platform = new THREE.Group();
+const platBody = new THREE.Mesh(new THREE.CylinderGeometry(PLAT.r, PLAT.r * 0.85, 0.5, 48), new THREE.MeshStandardMaterial({ color: 0x2a2f3a, metalness: 0.6, roughness: 0.4 }));
+platBody.position.y = PLAT.y - 0.25;
+const platRim = new THREE.Mesh(new THREE.TorusGeometry(PLAT.r, 0.08, 8, 64), new THREE.MeshBasicMaterial({ color: 0xffc23a }));
+platRim.rotation.x = Math.PI / 2; platRim.position.y = PLAT.y;
+const platLight = new THREE.PointLight(0xffb36b, 30, 24, 2); platLight.position.set(0, PLAT.y - 1.8, 0);
+platform.add(platBody, platRim, platLight);
+platform.position.set(PLAT.x, 0, PLAT.z);
+scene.add(platform);
 
 // ---------- loading chess assets ----------
 const chess = new THREE.Group();      // everything from the FBX files lives here
@@ -149,9 +161,10 @@ async function loadAll() {
 let gun = null;
 
 // ---------- player ----------
-const player = { pos: new THREE.Vector3(0, 0, 0), vy: 0, onGround: true, yaw: -Math.PI / 2, pitch: 0 };
+const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform' };   // 'platform' -> falling -> 'board'
 const keys = {};
-let locked = false, drawn = false, moving = false;
+let locked = false, started = false, drawn = false, moving = false;
+const hintEl = document.getElementById('hint');
 const overlay = document.getElementById('overlay');
 const hud = document.getElementById('hud');
 
@@ -159,14 +172,14 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
   if ((e.code === 'Digit5' || e.code === 'Numpad5') && !e.repeat) shoot();
-  if (e.code === 'KeyR' && locked) gun?.reload();
+  if (e.code === 'KeyR' && locked && player.mode === 'board') gun?.reload();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 overlay.addEventListener('click', () => { if (ready) renderer.domElement.requestPointerLock(); });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
-  if (locked && !drawn && gun) { drawn = true; gun.draw(); startGame(); }
+  if (locked && !started && gun) { started = true; startGame(); }   // the bots open as you spawn on the platform
   if (!locked) msg.textContent = 'Paused — click to continue';
 });
 addEventListener('mousemove', (e) => {
@@ -202,7 +215,7 @@ function sfx(kind) {
 
 function addFx(obj, life) { scene.add(obj); fx.push({ obj, life, max: life }); }
 
-function shoot() { if (locked && gun && gun.ready) doShot(); }
+function shoot() { if (locked && gun && gun.ready && player.mode === 'board') doShot(); }   // gun comes out when you land
 
 function doShot() {
   if (!gun.fire()) { if (!gun.busy && gun.ammo <= 0) sfx('click'); return; }
@@ -383,15 +396,26 @@ function step(dt) {
   moving = len > 0;
   player.pos.x += dx; player.pos.z += dz;
 
-  // jump + gravity
+  // jump + gravity (platform -> fall -> board)
   if (keys.Space && player.onGround) { player.vy = JUMP; player.onGround = false; }
+  const prevY = player.pos.y;
   player.vy -= GRAVITY * dt;
   player.pos.y += player.vy * dt;
-  if (player.pos.y <= 0) { player.pos.y = 0; player.vy = 0; player.onGround = true; }
+  let ground = -Infinity;
+  if (player.mode === 'board') ground = 0;
+  else if (Math.hypot(player.pos.x - PLAT.x, player.pos.z - PLAT.z) < PLAT.r && prevY >= PLAT.y - 0.05) ground = PLAT.y;
+  else if (Math.abs(player.pos.x) <= LIMIT && Math.abs(player.pos.z) <= LIMIT && prevY >= 0) ground = 0;
+  if (player.pos.y <= ground) {
+    player.pos.y = ground; player.vy = 0; player.onGround = true;
+    if (player.mode === 'platform' && ground === 0) { player.mode = 'board'; if (!drawn && gun) { drawn = true; gun.draw(); } }   // landed: draw the gun
+  } else player.onGround = false;
+  if (player.mode === 'platform' && player.pos.y < -6) { player.pos.set(PLAT.x, PLAT.y, PLAT.z); player.vy = 0; player.onGround = true; }   // missed the board: back on the platform
 
-  // keep on the board
-  player.pos.x = Math.max(-LIMIT, Math.min(LIMIT, player.pos.x));
-  player.pos.z = Math.max(-LIMIT, Math.min(LIMIT, player.pos.z));
+  // keep on the board (only once you have landed)
+  if (player.mode === 'board') {
+    player.pos.x = Math.max(-LIMIT, Math.min(LIMIT, player.pos.x));
+    player.pos.z = Math.max(-LIMIT, Math.min(LIMIT, player.pos.z));
+  }
 
   // pieces are solid (you can jump over a pawn: low pieces only block below their height)
   const wp = new THREE.Vector3();
@@ -417,6 +441,7 @@ function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
   if (ready && locked) { step(dt); director?.update(dt); }
   updateTints(t / 1000);
+  hintEl.classList.toggle('on', locked && player.mode === 'platform');
   updateCamera();
   gun?.update(dt, moving && player.onGround && locked);
   if (ready) updatePieces(dt, performance.now());

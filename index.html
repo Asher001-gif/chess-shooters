@@ -49,6 +49,8 @@
   #clocks div.low b{color:#ff6a5a}
   #banner{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);font-size:clamp(24px,5vmin,48px);font-weight:700;letter-spacing:.12em;z-index:3;pointer-events:none;opacity:0;transition:opacity .6s;text-shadow:0 2px 8px #000;text-align:center}
   #banner.on{opacity:1}
+  #hint{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);font-size:15px;letter-spacing:.06em;z-index:3;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 1px 4px #000;text-align:center}
+  #hint.on{opacity:.9}
   #target .tb i{display:block;height:100%;width:100%;background:#d94a3d}
 </style>
 </head>
@@ -57,6 +59,7 @@
 <div id="hud"></div>
 <div id="clocks"><div id="clk-White">White <b>10:00</b></div><div id="clk-Black">Black <b>10:00</b></div></div>
 <div id="banner"></div>
+<div id="hint">Walk off the platform edge (or press Space) to jump down onto the board</div>
 <div id="score">0<small>SCORE</small></div>
 <div id="target"><span id="tname"></span><div class="tb"><i id="tfill"></i></div></div>
 

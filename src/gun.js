@@ -23,7 +23,7 @@ export class Gun {
     this.scene.add(this.hemi);
     const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(-1, 2, 1); this.scene.add(d);
     this.holder = new THREE.Group(); this.scene.add(this.holder);
-    this.ready = false; this.busy = false; this.ammo = MAG + 1;
+    this.ready = false; this.shown = false; this.busy = false; this.ammo = MAG + 1;
     this.nextShot = 0; this.flashT = 0; this.kick = 0; this.t = 0;
     this.muzzleVm = new THREE.Vector3();
   }
@@ -82,7 +82,7 @@ export class Gun {
     a.reset(); a.time = START[name]; a.play();
   }
 
-  draw() { if (!this.ready) return; this.busy = true; this._play('Draw'); }
+  draw() { if (!this.ready) return; this.shown = true; this.busy = true; this._play('Draw'); }
 
   // returns true if a shot was actually fired
   fire(now = performance.now()) {
@@ -128,7 +128,7 @@ export class Gun {
   resize(aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix(); }
 
   render(renderer) {
-    if (!this.ready) return;
+    if (!this.ready || !this.shown) return;   // holstered until the draw (landing)
     renderer.clearDepth();
     renderer.render(this.scene, this.camera);
   }
