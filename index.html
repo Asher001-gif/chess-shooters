@@ -4,26 +4,66 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chess Hunter</title>
+<link rel="icon" href="assets/ui/shadow-av.png">
 <style>
-  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;font-family:system-ui,sans-serif;color:#eee}
+  html,body{margin:0;height:100%;background:#050609;overflow:hidden;font-family:system-ui,sans-serif;color:#eee}
   canvas{display:block}
-  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,6,10,.85);text-align:center;cursor:pointer;z-index:5}
-  #overlay h1{margin:0 0 .4em;font-size:2.4rem;letter-spacing:.05em}
+
+  /* --- studio splash: SHADOW AV logo fades in, holds, fades out --- */
+  #splash{position:fixed;inset:0;z-index:20;background:#050609;display:flex;flex-direction:column;align-items:center;justify-content:center;transition:opacity .9s ease}
+  #splash.out{opacity:0;pointer-events:none}
+  #splash img{width:min(38vmin,320px);opacity:0;transform:scale(.94);transition:opacity 1.3s ease,transform 2.6s ease;filter:drop-shadow(0 0 24px rgba(255,255,255,.18))}
+  #splash.in img{opacity:1;transform:scale(1)}
+  #splash h2{margin:22px 0 0;font-weight:300;letter-spacing:.7em;padding-left:.7em;font-size:clamp(14px,2.4vmin,22px);opacity:0;transition:opacity 1.4s ease .5s}
+  #splash.in h2{opacity:.85}
+
+  /* --- loading / pause menu --- */
+  #overlay{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#12151d 0%,#050609 75%);text-align:center;cursor:pointer;z-index:10;opacity:0;transition:opacity .8s ease}
+  #overlay.show{opacity:1}
+  #overlay h1{margin:0 0 .3em;font-size:clamp(28px,6vmin,56px);letter-spacing:.18em;padding-left:.18em;font-weight:700}
   #overlay p{margin:.2em;opacity:.8}
-  #bar{width:260px;height:6px;background:#333;border-radius:3px;margin-top:16px;overflow:hidden}
-  #bar i{display:block;height:100%;width:0;background:#e8c46a}
+  #msg{font-size:1.05rem;margin-top:.8em !important}
+  #bar{width:min(320px,70vw);height:5px;background:#252833;border-radius:3px;margin-top:14px;overflow:hidden}
+  #bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,#b8923a,#f1d58a);transition:width .25s}
+  #steps{list-style:none;margin:16px 0 0;padding:0;font-size:.85rem;opacity:.75;text-align:left}
+  #steps li{padding:2px 0}
+  #steps li::before{content:"○ ";opacity:.6}
+  #steps li.done::before{content:"✓ ";color:#8fd18f;opacity:1}
+  #controls{margin-top:24px;font-size:.85rem;opacity:.7;max-width:90vw}
+  #brand{position:absolute;bottom:18px;display:flex;align-items:center;gap:10px;opacity:.55;font-size:.7rem;letter-spacing:.45em}
+  #brand img{width:26px;height:26px}
+
+  /* --- in-game HUD --- */
   #cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000;z-index:2;pointer-events:none}
   #hud{position:fixed;left:12px;bottom:10px;font-size:13px;opacity:.85;z-index:2;pointer-events:none;text-shadow:0 1px 2px #000}
+  #score{position:fixed;right:14px;top:10px;font-size:18px;font-weight:700;z-index:2;pointer-events:none;text-shadow:0 1px 3px #000;letter-spacing:.05em}
+  #score small{display:block;font-size:11px;font-weight:400;opacity:.7}
+  #target{position:fixed;left:50%;top:58px;transform:translateX(-50%);min-width:190px;text-align:center;font-size:13px;z-index:2;pointer-events:none;opacity:0;transition:opacity .25s;text-shadow:0 1px 2px #000}
+  #target.on{opacity:1}
+  #target .tb{height:7px;margin-top:5px;background:rgba(0,0,0,.55);border:1px solid #000;border-radius:4px;overflow:hidden}
+  #target .tb i{display:block;height:100%;width:100%;background:#d94a3d}
 </style>
 </head>
 <body>
 <div id="cross"></div>
 <div id="hud"></div>
+<div id="score">0<small>SCORE</small></div>
+<div id="target"><span id="tname"></span><div class="tb"><i id="tfill"></i></div></div>
+
+<div id="splash"><img src="assets/ui/shadow-av.png" alt="SHADOW AV"><h2>SHADOW AV</h2></div>
+
 <div id="overlay">
   <h1>CHESS HUNTER</h1>
   <p id="msg">Loading…</p>
   <div id="bar"><i></i></div>
-  <p style="margin-top:22px;font-size:.9rem">WASD / Arrows: move &nbsp;·&nbsp; Space: jump &nbsp;·&nbsp; Mouse: look &nbsp;·&nbsp; Left click / 5: shoot &nbsp;·&nbsp; Esc: pause</p>
+  <ul id="steps">
+    <li id="st-board">Chess board</li>
+    <li id="st-black">Black pieces</li>
+    <li id="st-white">White pieces</li>
+    <li id="st-gun">Weapon</li>
+  </ul>
+  <p id="controls">WASD / Arrows: move &nbsp;·&nbsp; Space: jump &nbsp;·&nbsp; Mouse: look &nbsp;·&nbsp; Left click / 5: shoot &nbsp;·&nbsp; R: reload &nbsp;·&nbsp; Esc: pause</p>
+  <div id="brand"><img src="assets/ui/shadow-av.png" alt=""><span>SHADOW AV</span></div>
 </div>
 <script type="importmap">
 { "imports": { "three": "./lib/three/three.module.js", "three/addons/": "./lib/three/addons/" } }

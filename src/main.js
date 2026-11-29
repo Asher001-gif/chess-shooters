@@ -10,6 +10,14 @@ const BOARD_CENTER_SRC = -2.445;    // board centre in FBX units (x and z)
 const EYE = 1.7, RADIUS = 0.35, SPEED = 6, JUMP = 6, GRAVITY = 16;
 const LIMIT = 4 * SQ + 0.4;         // walkable half-size (board + a little border)
 
+// ---- game balance (tune by playing) ----
+const PLAYER_SIDE = 'White';                       // hitting your own side = friendly fire
+const HP = { Pawn: 3, Knight: 6, Bishop: 6, Rook: 8, Queen: 12, King: Infinity };   // King can't be shot
+const VALUE = { Pawn: 100, Knight: 300, Bishop: 300, Rook: 500, Queen: 900, King: 0 };
+const DAMAGE = 1, CRIT_MULT = 2, CRIT_FROM = 0.72;  // upper 28% of a piece (horse head, mitre, rook crown) = weak point
+const REPAIR_AFTER = 6, REPAIR_EVERY = 3;          // seconds untouched before a piece slowly heals, then +1 HP per interval
+const FRIENDLY_HIT = -25, FRIENDLY_KILL = -150;
+
 const FILES = 'abcdefgh';
 // file a..h runs along world Z, rank 1..8 runs along world X (white at -X, black at +X)
 export const squareToWorld = (file, rank) => new THREE.Vector3((rank - 1 - 3.5) * SQ, 0, (file - 3.5) * SQ);
@@ -17,6 +25,17 @@ export const worldToSquare = (v) => {
   const f = Math.round(v.z / SQ + 3.5), r = Math.round(v.x / SQ + 3.5) + 1;
   return (f < 0 || f > 7 || r < 1 || r > 8) ? null : FILES[f] + r;
 };
+
+// ---------- studio splash (SHADOW AV) ----------
+const splash = document.getElementById('splash'), overlayEl = document.getElementById('overlay');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const splashDone = (async () => {
+  await wait(150); splash.classList.add('in');       // logo + name fade in
+  await wait(2700); splash.classList.add('out');     // hold, then fade out
+  overlayEl.style.display = 'flex'; await wait(30); overlayEl.classList.add('show');
+  await wait(800); splash.remove();
+})();
+const stepDone = (id) => document.getElementById('st-' + id)?.classList.add('done');
 
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -60,6 +79,8 @@ scene.add(chess);
 // The game's piece table: pieces are tracked by NAME, never by square.
 export const pieces = {};   // name -> { name, type, color, square, mesh, radius }
 const pieceMeshes = [];
+export const events = new EventTarget();   // 'pieceRemoved' -> the chess brain (step 4) listens to this
+let score = 0;
 
 const boardMats = {
   White_Plastic: () => new THREE.MeshStandardMaterial({ color: 0xdcd6c8, roughness: 0.35 }),
@@ -100,19 +121,22 @@ function setupPieces(obj, color) {
     const type = m.name.split('_')[0];
     chess.add(m);
     pieceMeshes.push(m);
-    pieces[m.name] = { name: m.name, type, color, square: null, mesh: m, hp: 0, radius: Math.max(size.x, size.z) / 2 * S * 0.9 };
+    pieces[m.name] = { name: m.name, type, color, square: null, mesh: m, hp: HP[type], maxHp: HP[type], removed: false, dying: 0, flash: 0, lastHit: -1e9, repairT: 0,
+      baseScale: m.scale.clone(), radius: Math.max(size.x, size.z) / 2 * S * 0.9 };
   });
 }
 
 async function loadAll() {
+  const gunObj = new Gun(innerWidth / innerHeight);
+  const tick = (id) => (v) => { stepDone(id); return v; };
   const [board, black, white] = await Promise.all([
-    load('assets/chess/Chess_Board_Collection.fbx'),
-    load('assets/chess/Black_Chess_Pieces.fbx'),
-    load('assets/chess/White_Chess_Pieces.fbx'),
+    load('assets/chess/Chess_Board_Collection.fbx').then(tick('board')),
+    load('assets/chess/Black_Chess_Pieces.fbx').then(tick('black')),
+    load('assets/chess/White_Chess_Pieces.fbx').then(tick('white')),
+    gunObj.load('assets/Glock17/Glock17.fbx', onProg('gun')).then(tick('gun')),
   ]);
   setupBoard(board); setupPieces(black, 'Black'); setupPieces(white, 'White');
-  gun = new Gun(innerWidth / innerHeight);
-  await gun.load('assets/Glock17/Glock17.fbx', onProg('gun'));
+  gun = gunObj;
   scene.updateMatrixWorld(true);
   const v = new THREE.Vector3();
   for (const p of Object.values(pieces)) { p.mesh.getWorldPosition(v); p.square = worldToSquare(v); }
@@ -175,13 +199,14 @@ function sfx(kind) {
 
 function addFx(obj, life) { scene.add(obj); fx.push({ obj, life, max: life }); }
 
-function shoot() {
-  if (!locked || !gun || !gun.ready) return;
+function shoot() { if (locked && gun && gun.ready) doShot(); }
+
+function doShot() {
   if (!gun.fire()) { if (!gun.busy && gun.ammo <= 0) sfx('click'); return; }
   sfx('shot');
   player.pitch = Math.min(1.5, player.pitch + 0.012);          // small recoil
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hit = ray.intersectObjects(pieceMeshes, false)[0];
+  const hit = ray.intersectObjects(pieceMeshes.filter((m) => !pieces[m.name].removed), false)[0];
   const end = hit ? hit.point.clone() : ray.ray.at(80, new THREE.Vector3());
   lastHit = hit ? `hit ${hit.object.name} on ${pieces[hit.object.name].square}` : 'miss';
   if (hit) onPieceHit(hit.object.name, hit);
@@ -192,8 +217,64 @@ function shoot() {
   if (hit) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); sp.position.copy(end); sp.scale.setScalar(0.5); addFx(sp, 0.12); }
 }
 
-// Step 3 will turn this into HP / damage / removal.
-function onPieceHit(name, hit) { console.log('hit', name, pieces[name].square); }
+// ---------- damage, HP, removal ----------
+const targetEl = document.getElementById('target'), tName = document.getElementById('tname'), tFill = document.getElementById('tfill'), scoreEl = document.getElementById('score');
+let targetUntil = 0, targetPiece = null;
+const pretty = (p) => `${p.color} ${p.type}`;
+function showTarget(p, text) {
+  targetPiece = p; targetUntil = performance.now() + 2500;
+  tName.textContent = text ?? pretty(p);
+  tName.style.color = p.color === PLAYER_SIDE ? '#8fc4ff' : '#ffb0a0';
+  tFill.style.background = p.color === PLAYER_SIDE ? '#4a90d9' : '#d94a3d';
+  targetEl.classList.add('on');
+}
+function addScore(n) { score += n; scoreEl.firstChild.textContent = score; }
+
+function onPieceHit(name, hit) {
+  const p = pieces[name];
+  if (p.type === 'King') { showTarget(p, `${pretty(p)} — can't be shot`); p.flash = 0.25; return; }
+  const local = p.mesh.worldToLocal(hit.point.clone());                 // piece-local units; origin = base centre
+  const crit = local.y > p.mesh.geometry.boundingBox.max.y * CRIT_FROM;
+  damagePiece(p, DAMAGE * (crit ? CRIT_MULT : 1));
+}
+
+function damagePiece(p, dmg) {
+  if (typeof p === 'string') p = pieces[p];
+  if (!p || p.removed || p.type === 'King') return;
+  p.hp = Math.max(0, p.hp - dmg); p.lastHit = performance.now(); p.repairT = 0; p.flash = 1;
+  const friendly = p.color === PLAYER_SIDE;
+  addScore(friendly ? FRIENDLY_HIT : 10 * dmg);
+  showTarget(p);
+  if (p.hp <= 0) removePiece(p, friendly);
+}
+
+function removePiece(p, friendly) {
+  p.removed = true; p.dying = 0;
+  addScore(friendly ? FRIENDLY_KILL : VALUE[p.type]);
+  events.dispatchEvent(new CustomEvent('pieceRemoved', { detail: { name: p.name, type: p.type, color: p.color, square: p.square } }));
+  p.square = null;
+}
+
+function updatePieces(dt, now) {
+  for (const p of Object.values(pieces)) {
+    const mat = p.mesh.material;
+    if (p.removed) {
+      if (!p.mesh.visible) continue;
+      p.dying += dt; const k = Math.min(1, p.dying / 0.6);
+      p.mesh.rotation.z = k * 1.3; p.mesh.scale.copy(p.baseScale).multiplyScalar(1 - k * k);
+      p.flash = Math.max(p.flash, 0.7);
+      if (k >= 1) p.mesh.visible = false;
+    } else if (p.hp < p.maxHp && (now - p.lastHit) / 1000 > REPAIR_AFTER) {
+      p.repairT += dt;
+      if (p.repairT >= REPAIR_EVERY) { p.repairT = 0; p.hp++; }
+    }
+    if (p.flash > 0) { p.flash = Math.max(0, p.flash - dt * 4); mat.emissive.setRGB(p.flash * 0.95, p.flash * 0.05, p.flash * 0.05); }
+  }
+  if (targetPiece) {
+    if (now > targetUntil) { targetEl.classList.remove('on'); targetPiece = null; }
+    else tFill.style.width = (targetPiece.type === 'King' ? 100 : 100 * targetPiece.hp / targetPiece.maxHp) + '%';
+  }
+}
 
 function step(dt) {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
@@ -218,7 +299,7 @@ function step(dt) {
   // pieces are solid (you can jump over a pawn: low pieces only block below their height)
   const wp = new THREE.Vector3();
   for (const p of Object.values(pieces)) {
-    if (!p.mesh.visible) continue;
+    if (p.removed || !p.mesh.visible) continue;
     p.mesh.getWorldPosition(wp);
     const topY = p.mesh.geometry.boundingBox.max.y * S;
     if (player.pos.y > topY) continue;
@@ -240,6 +321,7 @@ function frame(t) {
   if (ready && locked) step(dt);
   updateCamera();
   gun?.update(dt, moving && player.onGround && locked);
+  if (ready) updatePieces(dt, performance.now());
   for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.life -= dt; const k = Math.max(0, f.life / f.max); if (f.obj.material) f.obj.material.opacity = k;
     if (f.life <= 0) { scene.remove(f.obj); f.obj.geometry?.dispose(); f.obj.material.dispose(); fx.splice(i, 1); } }
   hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload` : '';
@@ -250,5 +332,5 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => { ready = true; window.game = { gun, player, scene, camera }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
   .catch((e) => { msg.textContent = 'Failed to load assets: ' + e.message; console.error(e); });
