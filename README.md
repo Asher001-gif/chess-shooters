@@ -13,3 +13,6 @@
 - [x] Step 2: Glock viewmodel (Draw/Idle/Fire/Reload/ReloadEmpty), muzzle flash, tracers, sounds, 17+1 ammo, R to reload
 - [x] Step 3: SHADOW AV splash + loading screen; piece HP by rank, damage, weak-point crits, red flash, removal event, slow repair, king immune, friendly-fire score
 - [ ] Step 4: chess brain + clocks, animated bot moves
+  - [x] 4a: rules engine `src/chess.js` (legal moves, check/mate/stalemate/draws, castling, en passant, auto-queen, `removePiece(name)` for shot pieces) + bot `src/bot.js` (easy/normal/hard); `node tests/chess.test.mjs` (perft-verified)
+  - [ ] 4b: wire bots into the scene: animated slides / knight teleport, listen to `pieceRemoved`
+  - [ ] 4c: 10-minute clocks + game over (checkmate / stalemate / flag fall)
