@@ -10,6 +10,7 @@ import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, AMMO_MAX } from './balance.js';
 import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
 import { RandomEvents, EV } from './events.js';
 import { loadHeli } from './heli.js';
+import { loadAwm } from './awm.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -185,6 +186,7 @@ async function loadAll() {
     load('assets/chess/Chess_Board_Collection.fbx').then(tick('board')),
     loadPieceData().then((d) => { stepDone('black'); stepDone('white'); progress.pieces = 2; return d; }),
     gunObj.load('assets/Glock17/Glock17.fbx', onProg('gun')).then(tick('gun')),
+    loadAwm().then((r) => { rifle = r; addVisual(r.object); }).catch((e) => console.warn('Rifle failed to load, the sniper stays a drone:', e)),
     loadHeli().then((h) => { heli = h; addVisual(h.object); }).catch((e) => console.warn('Helicopter failed to load, the light stays without one:', e)),
   ]);
   setupBoard(board); setupPieces(buildPieceSet(pdata, 'Black'), 'Black'); setupPieces(buildPieceSet(pdata, 'White'), 'White');
@@ -198,7 +200,7 @@ async function loadAll() {
   console.log('Pieces:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
 }
 
-let gun = null, heli = null;
+let gun = null, heli = null, rifle = null;
 
 // ---------- player ----------
 const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform', hp: PLAYER.hp, dead: false, hurtAt: -1e9, invulnUntil: 0 };   // 'platform' -> falling -> 'board'
@@ -581,6 +583,9 @@ const drone = new THREE.Group();
 drone.add(new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x20252e, fog: false })));
 const droneEye = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false })); droneEye.position.set(0, -0.8, 0); drone.add(droneEye);
 addVisual(drone);
+const muzzleFlash = addVisual(new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false })));
+muzzleFlash.scale.setScalar(9);
+const rifleMuzzle = new THREE.Vector3();
 const laser = addVisual(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 6, 1, true), glow(0xff2a1a, 0.7)));
 const reticle = new THREE.Group();
 const ringA = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), glow(0xff3a2a, 0.9)), dotA = new THREE.Mesh(new THREE.CircleGeometry(0.18, 16), glow(0xff3a2a, 1));
@@ -614,7 +619,7 @@ function showAlert(text, cls) {
 const missionEvents = new RandomEvents({ hooks: {
   change(name) { if (name === 'inspector-telegraph') showAlert('INSPECTOR SWEEP — STAY OUT OF THE LIGHT', 'info'); else if (name === 'inspector-sweep' || name === 'idle') showAlert(''); },
   fail(kind) {
-    if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
+    if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); muzzleFlash.position.copy(rifle ? rifleMuzzle : drone.position); muzzleFlash.visible = true; setTimeout(() => { muzzleFlash.visible = false; }, 160); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
     else { hurtEl.style.opacity = 1; endGame('fail', 'MISSION FAILED', 'The inspector spotted you in the light.', 1100); }
   },
 } });
@@ -633,15 +638,20 @@ const HELI_Y = 21;        // hover height of the helicopter (metres above the bo
 function drawEvents(sec) {
   const dtDraw = Math.min(0.1, Math.max(0, sec - lastDraw)); lastDraw = sec;
   const e = missionEvents, st = e.state, sn = st === 'sniper-search' || st === 'sniper-lock', ins = st.startsWith('inspector');
-  drone.visible = laser.visible = reticle.visible = sn;
+  drone.visible = sn && !rifle; laser.visible = reticle.visible = sn; if (rifle) rifle.object.visible = sn;
   if (sn) {
-    drone.position.set(e.sniper.x, e.sniper.y, e.sniper.z);
     const lock = st === 'sniper-lock';
     reticle.position.set(e.reticle.x, 0.08, e.reticle.z);
     reticle.scale.setScalar(lock ? 1.6 - 0.5 * Math.min(1, e.t / 2) : 1.2);
     ringA.material.opacity = lock ? 0.6 + 0.4 * Math.sin(sec * 24) : 0.7;
-    if (lock) { tmpB.set(player.pos.x, player.pos.y + 1.0, player.pos.z); aimBeam(drone.position, tmpB, 2.4); laser.material.opacity = 0.35 + 0.5 * Math.min(1, e.t / 2); }
-    else { tmpB.set(e.reticle.x, 0.08, e.reticle.z); aimBeam(drone.position, tmpB, 0.8); laser.material.opacity = 0.25; }
+    if (lock) tmpB.set(player.pos.x, player.pos.y + 1.0, player.pos.z); else tmpB.set(e.reticle.x, 0.08, e.reticle.z);    // what the sniper is aiming at
+    drone.position.set(e.sniper.x, e.sniper.y, e.sniper.z);
+    if (rifle) {                                          // the rifle hangs far away and high up, pointed at its target
+      rifle.object.position.copy(drone.position); rifle.object.lookAt(tmpB);
+      tmpA.subVectors(tmpB, drone.position).normalize(); rifleMuzzle.copy(drone.position).addScaledVector(tmpA, rifle.half);
+      aimBeam(rifleMuzzle, tmpB, lock ? 1.1 : 0.5);
+    } else aimBeam(drone.position, tmpB, lock ? 1.1 : 0.5);
+    laser.material.opacity = lock ? 0.35 + 0.5 * Math.min(1, e.t / 2) : 0.25;
     if (lock) showAlert(hiddenNow ? 'HIDDEN — STAY BEHIND COVER' : 'YOU ARE TARGETED — HIDE', hiddenNow ? 'safe' : '');
     else if (alertKey && !alertKey.startsWith('|')) showAlert('');
   }

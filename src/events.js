@@ -26,7 +26,7 @@ export class RandomEvents {
     this.rng = rng; this.hooks = hooks;
     this.state = 'idle'; this.t = 0; this.wait = between(rng, EV.firstDelay);
     this.failed = null; this.next = null;
-    this.sniper = { x: 0, y: 30, z: 0 };               // drone position (high up, off to one side)
+    this.sniper = { x: 0, y: 38, z: 0 };               // sniper position (far away and high up, off to one side)
     this.reticle = { x: 0, z: 0, tx: 0, tz: 0 };
     this.light = { x: 0, z: 0, tx: 0, tz: 0, r: EV.inspector.radius, on: 0 };   // on: 0..1 brightness
     this.lockTime = 0; this.found = 0; this.dur = 0;
@@ -63,7 +63,7 @@ export class RandomEvents {
       this.next = kind === 'sniper' ? 'inspector' : 'sniper';       // alternate, so you see both
       if (kind === 'sniper') {
         const a = this.rng() * Math.PI * 2;
-        this.sniper = { x: Math.cos(a) * 38, y: 30, z: Math.sin(a) * 38 };
+        this.sniper = { x: Math.cos(a) * 50, y: 38, z: Math.sin(a) * 50 };      // far and high: ~63 m away, a small shape in the fog
         const ang = this.rng() * Math.PI * 2, r = this.rng() * 12;
         Object.assign(this.reticle, { x: Math.cos(ang) * r, z: Math.sin(ang) * r });
         this._waypoint(this.reticle, ctx.x, ctx.z, S.aimAtPlayer);
