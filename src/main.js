@@ -5,6 +5,7 @@ import { Chess, sqName } from './chess.js';
 import { LEVELS } from './bot.js';
 import { BotClient } from './bot-client.js';
 import { Director } from './director.js';
+import { TouchControls, prefersTouch } from './touch.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -43,7 +44,7 @@ const splashDone = (async () => {
 const stepDone = (id) => document.getElementById('st-' + id)?.classList.add('done');
 
 // ---------- renderer / scene ----------
-const MAX_PR = Math.min(devicePixelRatio, 2);
+const MAX_PR = Math.min(devicePixelRatio, prefersTouch ? 1.5 : 2);   // phones: cap the resolution, the adaptive scaler does the rest
 let pixelRatio = MAX_PR;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(pixelRatio);
@@ -207,19 +208,56 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR' && locked && player.mode === 'board') gun?.reload();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
-overlay.addEventListener('click', () => { if (ready) { initAudio(); renderer.domElement.requestPointerLock(); } });
-document.addEventListener('pointerlockchange', () => {
-  locked = document.pointerLockElement === renderer.domElement;
-  overlay.style.display = locked ? 'none' : 'flex';
-  if (locked && !started && gun) { started = true; startGame(); }   // the bots open as you spawn on the platform
-  if (!locked) msg.textContent = 'Paused — click to continue';
+
+// ---- input modes ----
+// Mouse + keyboard: pointer lock (cursor look).   Touch: on-screen joystick / look-drag / buttons (no pointer lock on phones).
+// `locked` really means "playing": it is true while the pointer is locked OR while touch play is running.
+let touchMode = false, lastPointerType = prefersTouch ? 'touch' : 'mouse';
+const TOUCH_LOOK = 0.0042;
+const clampPitch = (v) => Math.max(-1.5, Math.min(1.5, v));
+const touch = new TouchControls({
+  onLook(dx, dy) { if (!locked) return; player.yaw -= dx * TOUCH_LOOK; player.pitch = clampPitch(player.pitch - dy * TOUCH_LOOK); },
+  onShoot: () => shoot(),
+  onReload() { if (locked && player.mode === 'board') gun?.reload(); },
+  onPause: () => setPlaying(false),
 });
+
+function setPlaying(on) {
+  locked = on;
+  document.body.classList.toggle('touch', touchMode);
+  document.body.classList.toggle('playing', on);
+  overlay.style.display = on ? 'none' : 'flex';
+  if (on && !started && gun) { started = true; startGame(); }   // the bots open as you spawn on the platform
+  if (!on) {
+    overlayArmed = false; touch.reset();
+    msg.textContent = touchMode ? 'Paused — tap to continue' : 'Paused — click to continue';
+  }
+}
+function goFullscreen() {
+  const el = document.documentElement, req = el.requestFullscreen || el.webkitRequestFullscreen;
+  try { Promise.resolve(req?.call(el, { navigationUI: 'hide' })).catch(() => {}); } catch { /* iOS iPhone: no fullscreen API */ }
+  try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch { /* not supported */ }
+}
+
+let overlayArmed = false;    // a resume needs a fresh press on the overlay (the tail of the PAUSE tap must not count)
+overlay.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType; overlayArmed = true; });
+overlay.addEventListener('click', () => {
+  if (!ready || !overlayArmed) return;
+  overlayArmed = false;
+  initAudio();
+  touchMode = lastPointerType === 'touch';
+  hintEl.textContent = touchMode ? 'Walk off the platform edge (or tap JUMP) to drop onto the board' : 'Walk off the platform edge (or press Space) to jump down onto the board';
+  if (touchMode) { goFullscreen(); setPlaying(true); }
+  else renderer.domElement.requestPointerLock();
+});
+document.addEventListener('pointerlockchange', () => { if (!touchMode) setPlaying(document.pointerLockElement === renderer.domElement); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && touchMode && locked) setPlaying(false); });
 addEventListener('mousemove', (e) => {
-  if (!locked) return;
+  if (!locked || touchMode) return;
   player.yaw -= e.movementX * 0.0022;
-  player.pitch = Math.max(-1.5, Math.min(1.5, player.pitch - e.movementY * 0.0022));
+  player.pitch = clampPitch(player.pitch - e.movementY * 0.0022);
 });
-addEventListener('mousedown', (e) => { if (locked && e.button === 0) shoot(); });
+addEventListener('mousedown', (e) => { if (locked && !touchMode && e.button === 0) shoot(); });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); gun?.resize(innerWidth / innerHeight); });
 
 // ---------- shooting ----------
@@ -435,17 +473,17 @@ events.addEventListener('pieceRemoved', (e) => { if (brain && brain.removePiece(
 
 const wpTmp = new THREE.Vector3();
 function step(dt) {
-  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-  const r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + touch.moveY;
+  const r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + touch.moveX;
   const sin = Math.sin(player.yaw), cos = Math.cos(player.yaw);
   let dx = -sin * f + cos * r, dz = -cos * f - sin * r;
   const len = Math.hypot(dx, dz);
-  if (len > 0) { dx = dx / len * SPEED * dt; dz = dz / len * SPEED * dt; }
+  if (len > 0) { const mag = Math.min(1, len) * SPEED * dt / len; dx *= mag; dz *= mag; }   // analog stick = partial speed; keys = full speed
   moving = len > 0;
   player.pos.x += dx; player.pos.z += dz;
 
   // jump + gravity (platform -> fall -> board)
-  if (keys.Space && player.onGround) { player.vy = JUMP; player.onGround = false; }
+  if ((keys.Space || touch.jump) && player.onGround) { player.vy = JUMP; player.onGround = false; }
   const prevY = player.pos.y;
   player.vy -= GRAVITY * dt;
   player.pos.y += player.vy * dt;
@@ -515,10 +553,20 @@ function warmUp() {
   tintFrom.visible = tintTo.visible = false;
 }
 
+const ammoEl = document.getElementById('ammo'), ammoNum = ammoEl.querySelector('b'), ammoCap = ammoEl.querySelector('small'), ammoNote = ammoEl.querySelector('em');
+ammoCap.textContent = '/ ' + (MAG + 1);
+function updateAmmo() {
+  if (!gun) return;
+  const a = String(gun.ammo), note = gun.busy ? '' : (gun.ammo <= 3 ? (touchMode ? 'TAP RELOAD' : 'PRESS R') : '');
+  if (ammoNum.textContent !== a) ammoNum.textContent = a;
+  if (ammoNote.textContent !== note) ammoNote.textContent = note;
+  ammoEl.classList.toggle('low', gun.ammo <= 3);
+}
+
 function frame(t) {
   const raw = t - last, dt = Math.min(0.05, raw / 1000); last = t;
   if (ready && locked) adaptResolution(raw, t / 1000);
-  if (ready && locked) { step(dt); director?.update(dt); }
+  if (ready && locked) { if (touch.fire) shoot(); step(dt); director?.update(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
   updateTints(t / 1000);
   hintEl.classList.toggle('on', locked && player.mode === 'platform');
   updateCamera();
@@ -530,7 +578,7 @@ function frame(t) {
     if (f.life <= 0) f.obj.visible = false;
   }
   hudAcc += raw;
-  if (hudAcc > 120) { hudAcc = 0; hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
+  if (hudAcc > 120) { hudAcc = 0; updateAmmo(); hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
   renderer.shadowMap.needsUpdate = shadowDirty; shadowDirty = false;     // static shadows: redraw only when something moved
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
@@ -539,5 +587,10 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
+    const chip = (t) => `<span>${t}</span>`;
+    document.getElementById('controls').innerHTML = prefersTouch
+      ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP'), chip('RELOAD')].join('')
+      : ['WASD / Arrows: move', 'Space: jump', 'Mouse: look', 'Left click / 5: shoot', 'R: reload', 'Esc: pause'].map(chip).join('');
+  })
   .catch((e) => { msg.textContent = 'Failed to load assets: ' + e.message; console.error(e); });

@@ -4,7 +4,9 @@
 **Run locally** (needs a static server because of ES modules + FBX loading):
 `python3 -m http.server 8000` then open http://localhost:8000
 
-**Controls:** WASD / arrows move · Space jump · mouse look · left click or `5` shoot · Esc pause
+**Controls (desktop):** WASD / arrows move · Space jump · mouse look (click to capture the cursor) · left click or `5` shoot · R reload · Esc pause
+
+**Controls (phone / tablet):** auto-detected on the first tap. Left thumb = floating joystick (analog speed) · drag the right side to look · FIRE buttons (right and left; hold to keep shooting) · JUMP · RELOAD · pause button (top right). Goes fullscreen + landscape where the browser allows it. Touch code lives in `src/touch.js`.
 
 **Layout:** `index.html`, `src/` (game + chess brain + bots), `assets/` (shipped), `assets-src/` (heavy source FBX, not shipped), `tools/` (offline asset tools), `lib/three/`
 

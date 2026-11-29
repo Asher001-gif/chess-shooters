@@ -2,11 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#050609">
 <title>Chess Hunter</title>
 <link rel="icon" href="assets/ui/shadow-av.png">
 <style>
-  html,body{margin:0;height:100%;background:#050609;overflow:hidden;font-family:system-ui,sans-serif;color:#eee}
+  html,body{margin:0;height:100%;background:#050609;overflow:hidden;font-family:system-ui,sans-serif;color:#eee;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
   canvas{display:block}
 
   /* --- studio splash: SHADOW AV logo fades in, holds, fades out --- */
@@ -52,6 +55,55 @@
   #hint{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);font-size:15px;letter-spacing:.06em;z-index:3;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 1px 4px #000;text-align:center}
   #hint.on{opacity:.9}
   #target .tb i{display:block;height:100%;width:100%;background:#d94a3d}
+
+  /* --- polish: play button, ammo panel --- */
+  #msg.cta{display:inline-block;padding:.7em 2.4em;border:1px solid rgba(241,213,138,.7);border-radius:999px;background:linear-gradient(180deg,rgba(241,213,138,.18),rgba(184,146,58,.1));letter-spacing:.3em;padding-left:2.7em;text-transform:uppercase;font-weight:600;font-size:1rem;color:#f1d58a;animation:pulse 1.8s ease-in-out infinite}
+  @keyframes pulse{50%{box-shadow:0 0 24px rgba(241,213,138,.35);transform:scale(1.03)}}
+  #controls span{display:inline-block;margin:3px 4px;padding:3px 10px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(255,255,255,.05);white-space:nowrap}
+  #ammo{position:fixed;right:calc(env(safe-area-inset-right,0px) + 20px);bottom:calc(env(safe-area-inset-bottom,0px) + 16px);z-index:2;display:none;pointer-events:none;text-align:right;font-variant-numeric:tabular-nums;text-shadow:0 2px 6px #000}
+  body.playing #ammo{display:block}
+  #ammo b{font-size:36px;font-weight:700;line-height:1;transition:color .15s}
+  #ammo small{font-size:14px;opacity:.6;margin-left:4px}
+  #ammo.low b{color:#ff6a5a}
+  #ammo em{display:block;font-style:normal;font-size:10px;letter-spacing:.25em;opacity:.7;margin-top:2px}
+  #hud{left:calc(env(safe-area-inset-left,0px) + 12px)}
+  #clocks{left:calc(env(safe-area-inset-left,0px) + 14px);top:calc(env(safe-area-inset-top,0px) + 10px)}
+  #score{right:calc(env(safe-area-inset-right,0px) + 14px);top:calc(env(safe-area-inset-top,0px) + 10px)}
+
+  /* --- touch controls (phones / tablets) --- */
+  #touch{position:fixed;inset:0;z-index:5;display:none;--s:1;touch-action:none}
+  @media (max-height:420px){#touch{--s:.82}}
+  @media (max-height:420px){#steps{display:none}}
+  body.touch.playing #touch{display:block}
+  body.touch #hud{display:none}
+  body.touch #score{right:calc(env(safe-area-inset-right,0px) + 66px)}
+  body.touch #ammo{bottom:calc(env(safe-area-inset-bottom,0px) + 132px*var(--ts,1));right:calc(env(safe-area-inset-right,0px) + 34px)}
+  body.touch #cross{width:8px;height:8px;margin:-4px 0 0 -4px;background:rgba(255,255,255,.9)}
+  #touch-zone{position:absolute;inset:0;touch-action:none}
+  #joy{--jd:calc(132px*var(--s));position:absolute;width:var(--jd);height:var(--jd);border-radius:50%;pointer-events:none;
+    left:calc(env(safe-area-inset-left,0px) + 40px*var(--s) + var(--jd)/2);bottom:calc(env(safe-area-inset-bottom,0px) + 34px*var(--s) + var(--jd)/2);transform:translate(-50%,50%);
+    background:radial-gradient(circle,rgba(255,255,255,.07) 0,rgba(255,255,255,.02) 62%,transparent 64%),rgba(15,17,24,.28);
+    border:2px solid rgba(241,213,138,.35);box-shadow:inset 0 0 18px rgba(0,0,0,.35),0 4px 16px rgba(0,0,0,.35);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px);opacity:.6;transition:opacity .15s,border-color .15s}
+  #joy.on{opacity:1;border-color:rgba(241,213,138,.75)}
+  #joy svg{position:absolute;inset:8%;width:84%;height:84%}
+  #knob{position:absolute;left:50%;top:50%;width:42%;height:42%;margin:-21% 0 0 -21%;border-radius:50%;background:radial-gradient(circle at 35% 30%,#f9e8b4,#c29a3f 70%);box-shadow:0 3px 10px rgba(0,0,0,.55),0 0 0 2px rgba(0,0,0,.25);opacity:.9}
+  .tbtn{--d:68px;position:absolute;width:calc(var(--d)*var(--s));height:calc(var(--d)*var(--s));border-radius:50%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:0;
+    color:#f4e6bd;background:rgba(18,20,28,.5);border:2px solid rgba(241,213,138,.5);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);box-shadow:0 4px 14px rgba(0,0,0,.45);
+    touch-action:none;font:inherit;transition:transform .08s,background .08s,border-color .08s;-webkit-appearance:none}
+  .tbtn svg{width:44%;height:44%;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+  .tbtn span{font-size:calc(9px*var(--s));letter-spacing:.14em;font-weight:700;margin-top:calc(2px*var(--s));opacity:.85;pointer-events:none}
+  .tbtn.on{transform:scale(.9);background:rgba(241,213,138,.35);border-color:#f1d58a}
+  #btn-fire,#btn-fire2{color:#ffd2c9;border-color:rgba(255,120,100,.75);background:rgba(120,30,24,.45)}
+  #btn-fire.on,#btn-fire2.on{background:rgba(255,90,70,.55);border-color:#ff8a78}
+  #btn-fire{--d:94px;right:calc(env(safe-area-inset-right,0px) + 26px*var(--s));bottom:calc(env(safe-area-inset-bottom,0px) + 28px*var(--s))}
+  #btn-fire2{--d:66px;left:calc(env(safe-area-inset-left,0px) + 34px*var(--s));bottom:calc(env(safe-area-inset-bottom,0px) + 206px*var(--s))}
+  #btn-jump{--d:70px;right:calc(env(safe-area-inset-right,0px) + 136px*var(--s));bottom:calc(env(safe-area-inset-bottom,0px) + 84px*var(--s))}
+  #btn-reload{--d:50px;right:calc(env(safe-area-inset-right,0px) + 142px*var(--s));bottom:calc(env(safe-area-inset-bottom,0px) + 20px*var(--s))}
+  #btn-reload span{display:none}
+  #btn-pause{--d:42px;right:calc(env(safe-area-inset-right,0px) + 12px);top:calc(env(safe-area-inset-top,0px) + 10px);background:rgba(18,20,28,.55)}
+  #btn-pause span{display:none}
+  #rotate{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);transform:translateX(-50%);z-index:9;display:none;pointer-events:none;padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.65);border:1px solid rgba(241,213,138,.5);font-size:13px;white-space:nowrap}
+  @media (orientation:portrait){body.touch.playing #rotate{display:block}}
 </style>
 </head>
 <body>
@@ -62,6 +114,19 @@
 <div id="hint">Walk off the platform edge (or press Space) to jump down onto the board</div>
 <div id="score">0<small>SCORE</small></div>
 <div id="target"><span id="tname"></span><div class="tb"><i id="tfill"></i></div></div>
+
+<div id="ammo"><b>18</b><small>/ 18</small><em></em></div>
+<div id="rotate">↻ Rotate your phone for the best view</div>
+
+<div id="touch">
+  <div id="touch-zone"></div>
+  <div id="joy"><svg viewBox="0 0 100 100"><path d="M50 12l-8 9h16zM50 88l-8-9h16zM12 50l9-8v16zM88 50l-9-8v16z" fill="rgba(241,213,138,.55)"/></svg><div id="knob"></div></div>
+  <button id="btn-fire2" class="tbtn" aria-label="Shoot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg><span>FIRE</span></button>
+  <button id="btn-fire" class="tbtn" aria-label="Shoot"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4"/></svg><span>FIRE</span></button>
+  <button id="btn-jump" class="tbtn" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M5 14l7-7 7 7M5 21l7-7 7 7"/></svg><span>JUMP</span></button>
+  <button id="btn-reload" class="tbtn" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>RELOAD</span></button>
+  <button id="btn-pause" class="tbtn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>PAUSE</span></button>
+</div>
 
 <div id="splash"><img src="assets/ui/shadow-av.png" alt="SHADOW AV"><h2>SHADOW AV</h2></div>
 
