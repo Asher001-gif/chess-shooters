@@ -8,13 +8,15 @@ export class Director {
    * @param {(brain)=>object|null} o.choose   picks a move for brain.turn
    * @param {object} o.hooks  warn(move) unwarn() moveStart(move) animate(move,k) moveEnd(move) gameOver(status) [phase(name,turn)]
    */
-  constructor({ brain, choose, hooks = {}, think = () => 2.5 + Math.random() * 2, warnTime = 1.0, resolveTime = 0.35 }) {
+  constructor({ brain, choose, hooks = {}, think = () => 2.5 + Math.random() * 2, warnTime = 1.0, resolveTime = 0.35, clock = 600 }) {
     Object.assign(this, { brain, choose, hooks, think, warnTime, resolveTime });
+    this.clocks = { White: clock, Black: clock };   // seconds left
+    this.onClock = null;                            // side whose clock is running (null = stopped)
     this.phase = 'idle'; this.t = 0; this.limit = 0; this.plan = null; this.status = null; this.dur = 1;
   }
   _go(phase, limit = 0) { this.phase = phase; this.t = 0; this.limit = limit; this.hooks.phase?.(phase, this.brain.turn); }
   start() { if (this.phase === 'idle') this._thinking(); }
-  _thinking() { this._go('thinking', this.think()); }
+  _thinking() { this.onClock = this.brain.turn; this._go('thinking', this.think()); }
 
   /** Seconds a move takes to animate: sliders glide at a steady speed, knights vanish and reappear. */
   duration(m) {
@@ -30,9 +32,27 @@ export class Director {
     this._go('warning', this.warnTime); this.hooks.warn?.(this.plan);
     return true;
   }
-  _resolve() { this._go('resolve', this.resolveTime); }
+  _resolve() { this.onClock = null; this._go('resolve', this.resolveTime); }   // clock stops when the move is complete
+
+  /** A side's flag fell: the game ends at once (draw if the other side could never mate). */
+  _flag(side) {
+    const winner = side === 'White' ? 'Black' : 'White';
+    if (this.phase === 'warning') this.hooks.unwarn?.();
+    if (this.phase === 'moving') { this.hooks.moveEnd?.(this.plan); this.plan = null; }
+    this.onClock = null; this.clocks[side] = 0;
+    const draw = this.brain.insufficientMaterial();
+    this.status = draw
+      ? { over: true, result: 'draw', reason: 'time ran out but no mating material', winner: null, check: false, turn: this.brain.turn }
+      : { over: true, result: 'timeout', reason: `${side} ran out of time`, winner, check: false, turn: this.brain.turn };
+    this._go('over'); this.hooks.gameOver?.(this.status);
+  }
 
   update(dt) {
+    if (this.phase === 'idle' || this.phase === 'over') return;
+    if (this.onClock) {
+      this.clocks[this.onClock] -= dt;
+      if (this.clocks[this.onClock] <= 0) return this._flag(this.onClock);
+    }
     this.t += dt;
     switch (this.phase) {
       case 'thinking':

@@ -61,4 +61,34 @@ const tick = (d, n, dt = 0.05) => { for (let i = 0; i < n; i++) d.update(dt); };
   eq('shooting captured pawn is refused', g.removePiece('Pawn_Black_04'), false);
   eq('capturer still on d5', g.squareOf('Pawn_White_05'), 'd5');
 }
+// clocks: only the side on move ticks, and they stop between moves
+{
+  const { brain, d } = make(Math.random); d.start();
+  tick(d, 10);   // 0.5s of thinking, White to move
+  eq('White clock ticked', Math.abs(d.clocks.White - 599.5) < 0.01, true);
+  eq('Black clock untouched', d.clocks.Black, 600);
+  let n = 0; while (d.phase !== 'resolve' && n++ < 1000) d.update(0.05);
+  const w = d.clocks.White; tick(d, 3, 0.05);
+  eq('clock stopped at resolve', d.clocks.White, w);
+}
+// a flag fall ends the game: loser's clock is 0, opponent wins
+{
+  const brain = Chess.standard(); let over = null, ended = 0, started = 0;
+  const d = new Director({ brain, choose: (b) => chooseMove(b, LEVELS.easy), think: () => 0.5, warnTime: 0.3, clock: 8,
+    hooks: { moveStart: () => started++, moveEnd: () => ended++, gameOver: (s) => { over = s; } } });
+  d.start(); let n = 0; while (d.phase !== 'over' && n++ < 100000) d.update(0.05);
+  eq('timeout result', over.result, 'timeout');
+  eq('winner is the other side', over.winner === (over.reason.startsWith('White') ? 'Black' : 'White'), true);
+  eq('loser clock at zero', d.clocks[over.reason.split(' ')[0]], 0);
+  eq('no half-finished animation', started, ended);
+  const before = brain.moveLog.length; d.update(5);
+  eq('nothing happens after game over', brain.moveLog.length, before);
+}
+// flag fall with only kings left is a draw, not a win
+{
+  const brain = Chess.fromFEN('4k3/8/8/8/8/8/8/4K3 w - - 0 1'); let over = null;
+  const d = new Director({ brain, choose: () => null, think: () => 100, clock: 1, hooks: { gameOver: (s) => { over = s; } } });
+  d.start(); tick(d, 30);
+  eq('K vs K flag = draw', over.result, 'draw');
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

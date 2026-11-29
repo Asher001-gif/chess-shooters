@@ -287,7 +287,19 @@ const tintFrom = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), t
 const tintTo = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xff3a2a));
 for (const t of [tintFrom, tintTo]) { t.rotation.x = -Math.PI / 2; t.visible = false; t.renderOrder = 2; scene.add(t); }
 const sqWorld = (i) => squareToWorld(i & 7, (i >> 3) + 1);
+const clockEls = { White: document.getElementById('clk-White'), Black: document.getElementById('clk-Black') };
+const fmt = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function updateClocks() {
+  if (!director) return;
+  for (const c of ['White', 'Black']) {
+    const el = clockEls[c], left = director.clocks[c];
+    el.querySelector('b').textContent = fmt(left);
+    el.classList.toggle('run', director.onClock === c);
+    el.classList.toggle('low', left < 30);
+  }
+}
 function updateTints(sec) {
+  updateClocks();
   const a = 0.3 + 0.25 * Math.sin(sec * 10);
   tintFrom.material.opacity = a * 0.7; tintTo.material.opacity = a;
 }
@@ -344,7 +356,7 @@ const hooks = {
     if (mv.promotion) promote(pieces[mv.piece.name]);
   },
   gameOver(st) {
-    bannerEl.textContent = st.result === 'checkmate' ? `CHECKMATE — ${st.winner} wins` : st.result === 'stalemate' ? 'STALEMATE — draw' : `DRAW — ${st.reason}`;
+    bannerEl.textContent = st.result === 'timeout' ? `${st.reason.toUpperCase()} — ${st.winner} wins` : st.result === 'checkmate' ? `CHECKMATE — ${st.winner} wins` : st.result === 'stalemate' ? 'STALEMATE — draw' : `DRAW — ${st.reason}`;
     bannerEl.classList.add('on');
   },
 };
@@ -354,7 +366,7 @@ function startGame() {
   brain = new Chess(Object.values(pieces).filter((p) => p.square).map((p) => ({ name: p.name, type: p.type, color: p.color, square: p.square })));
   if (!brain.king.White || !brain.king.Black) { console.error('Chess brain: a king is missing, bots disabled'); brain = null; return; }
   if (brain.key().slice(0, 64) !== Chess.standard().key().slice(0, 64)) console.warn('Chess brain: pieces are not on the standard start squares:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
-  director = new Director({ brain, choose: (b) => chooseMove(b, LEVELS.normal), hooks });
+  director = new Director({ brain, choose: (b) => chooseMove(b, LEVELS.normal), hooks, clock: 600 });
   director.start();
 }
 

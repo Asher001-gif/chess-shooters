@@ -41,6 +41,12 @@
   #target{position:fixed;left:50%;top:58px;transform:translateX(-50%);min-width:190px;text-align:center;font-size:13px;z-index:2;pointer-events:none;opacity:0;transition:opacity .25s;text-shadow:0 1px 2px #000}
   #target.on{opacity:1}
   #target .tb{height:7px;margin-top:5px;background:rgba(0,0,0,.55);border:1px solid #000;border-radius:4px;overflow:hidden}
+  #clocks{position:fixed;left:14px;top:10px;z-index:2;pointer-events:none;font-variant-numeric:tabular-nums;text-shadow:0 1px 3px #000}
+  #clocks div{display:flex;align-items:center;gap:10px;padding:3px 10px;margin-bottom:4px;border-radius:6px;background:rgba(0,0,0,.4);font-size:13px;opacity:.65;border-left:4px solid #888}
+  #clocks div b{font-size:20px;min-width:3.2ch;text-align:right}
+  #clocks #clk-White{border-left-color:#eee}#clocks #clk-Black{border-left-color:#222;outline:1px solid #555}
+  #clocks div.run{opacity:1;background:rgba(40,60,30,.7)}
+  #clocks div.low b{color:#ff6a5a}
   #banner{position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);font-size:clamp(24px,5vmin,48px);font-weight:700;letter-spacing:.12em;z-index:3;pointer-events:none;opacity:0;transition:opacity .6s;text-shadow:0 2px 8px #000;text-align:center}
   #banner.on{opacity:1}
   #target .tb i{display:block;height:100%;width:100%;background:#d94a3d}
@@ -49,6 +55,7 @@
 <body>
 <div id="cross"></div>
 <div id="hud"></div>
+<div id="clocks"><div id="clk-White">White <b>10:00</b></div><div id="clk-Black">Black <b>10:00</b></div></div>
 <div id="banner"></div>
 <div id="score">0<small>SCORE</small></div>
 <div id="target"><span id="tname"></span><div class="tb"><i id="tfill"></i></div></div>
