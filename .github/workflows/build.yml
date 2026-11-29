@@ -1,0 +1,33 @@
+name: Build Game for Itch
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      # Chess Hunter is plain HTML + ES modules (three.js is vendored in lib/), so "build" = copy the game files.
+      # itch.io needs index.html at the root of the zip.
+      - name: Assemble dist
+        run: |
+          mkdir dist
+          cp index.html dist/
+          cp -r src lib assets dist/
+          test -f dist/index.html
+          test -f dist/assets/chess/Chess_Board_Collection.fbx
+          test -f dist/assets/Glock17/Glock17.fbx
+
+      # Download "itch-game-zip" from the run's Artifacts and upload it to itch.io (HTML5, "played in browser").
+      - name: Upload Zip for Itch.io
+        uses: actions/upload-artifact@v4
+        with:
+          name: itch-game-zip
+          path: dist/
