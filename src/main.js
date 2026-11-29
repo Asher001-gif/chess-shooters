@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { Gun, MAG } from './gun.js';
+import { Gun } from './gun.js';
 import { Chess, sqName } from './chess.js';
 import { LEVELS } from './bot.js';
 import { BotClient } from './bot-client.js';
 import { Director } from './director.js';
 import { TouchControls, prefersTouch } from './touch.js';
-import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, START_RESERVE } from './balance.js';
+import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, AMMO_MAX } from './balance.js';
 import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
 
 // ---------- constants ----------
@@ -351,7 +351,7 @@ function damagePiece(p, dmg) {
 function removePiece(p, friendly) {
   p.removed = true; p.dying = 0;
   addScore(friendly ? FRIENDLY_KILL : VALUE[p.type]);
-  if (!friendly) gun?.refill(REFILL[p.type] ?? 0);      // objective done (an enemy piece shot off the board): the reserve refills
+  if (!friendly) gun?.refill(REFILL[p.type] ?? 0);      // objective done (an enemy piece shot off the board): rounds come back (max 36)
   events.dispatchEvent(new CustomEvent('pieceRemoved', { detail: { name: p.name, type: p.type, color: p.color, square: p.square } }));
   p.square = null;
 }
@@ -594,11 +594,10 @@ function warmUp() {
 }
 
 const ammoEl = document.getElementById('ammo'), ammoNum = ammoEl.querySelector('b'), ammoCap = ammoEl.querySelector('small'), ammoNote = ammoEl.querySelector('em');
-ammoCap.textContent = '/ ' + START_RESERVE;
+ammoCap.textContent = '/ ' + AMMO_MAX;
 function updateAmmo() {
   if (!gun) return;
-  const a = String(gun.ammo), note = gun.busy ? '' : (gun.ammo <= 3 ? (gun.reserve <= 0 ? 'NO RESERVE — SHOOT A PIECE' : touchMode ? 'TAP RELOAD' : 'PRESS R') : '');
-  const cap = '/ ' + gun.reserve; if (ammoCap.textContent !== cap) ammoCap.textContent = cap;
+  const a = String(gun.ammo), note = gun.ammo <= 6 ? 'SHOOT A PIECE FOR AMMO' : '';
   if (ammoNum.textContent !== a) ammoNum.textContent = a;
   if (ammoNote.textContent !== note) ammoNote.textContent = note;
   ammoEl.classList.toggle('low', gun.ammo <= 3);
@@ -620,7 +619,7 @@ function frame(t) {
     if (f.life <= 0) f.obj.visible = false;
   }
   hudAcc += raw;
-  if (hudAcc > 120) { hudAcc = 0; updateAmmo(); hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${gun ? gun.reserve : 0}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
+  if (hudAcc > 120) { hudAcc = 0; updateAmmo(); hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${AMMO_MAX}${gun?.busy ? ' (busy)' : ''}   ${lastHit}${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
   renderer.shadowMap.needsUpdate = shadowDirty; shadowDirty = false;     // static shadows: redraw only when something moved
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
@@ -632,7 +631,7 @@ requestAnimationFrame(frame);
 loadAll().then(() => splashDone).then(() => { ready = true; window.game = { damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
     const chip = (t) => `<span>${t}</span>`;
     document.getElementById('controls').innerHTML = prefersTouch
-      ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP'), chip('RELOAD')].join('')
-      : ['WASD / Arrows: move', 'Space: jump', 'Mouse: look', 'Left click / 5: shoot', 'R: reload', 'Esc: pause'].map(chip).join('');
+      ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP')].join('')
+      : ['WASD / Arrows: move', 'Space: jump', 'Mouse: look', 'Left click / 5: shoot', 'Esc: pause'].map(chip).join('');
   })
   .catch((e) => { msg.textContent = 'Failed to load assets: ' + e.message; console.error(e); });

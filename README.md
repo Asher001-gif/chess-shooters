@@ -4,7 +4,7 @@
 **Run locally** (needs a static server because of ES modules + FBX loading):
 `python3 -m http.server 8000` then open http://localhost:8000
 
-**Controls (desktop):** WASD / arrows move · Space jump · mouse look (click to capture the cursor) · left click or `5` shoot · R reload · Esc pause
+**Controls (desktop):** WASD / arrows move · Space jump · mouse look (click to capture the cursor) · left click or `5` shoot · Esc pause
 
 **Controls (phone / tablet):** auto-detected on the first tap. Left thumb = floating joystick (analog speed) · drag the right side to look · FIRE buttons (right and left; hold to keep shooting) · JUMP · RELOAD · pause button (top right). Goes fullscreen + landscape where the browser allows it. Touch code lives in `src/touch.js`.
 
@@ -12,7 +12,7 @@
 
 ## Progress
 - [x] Step 1: board + 32 named pieces, first-person movement, jump, piece collision, shoot ray stub
-- [x] Step 2: Glock viewmodel (Draw/Idle/Fire/Reload/ReloadEmpty), muzzle flash, tracers, sounds, 17+1 ammo, R to reload
+- [x] Step 2: Glock viewmodel (Draw/Idle/Fire/Reload/ReloadEmpty), muzzle flash, tracers, sounds, 36 rounds
 - [x] Step 3: SHADOW AV splash + loading screen; piece HP by rank, damage, weak-point crits, red flash, removal event, slow repair, king immune, friendly-fire score
 - [x] Step 4: chess brain + clocks, animated bot moves
   - [x] 4a: rules engine `src/chess.js` (legal moves, check/mate/stalemate/draws, castling, en passant, auto-queen, `removePiece(name)` for shot pieces) + bot `src/bot.js` (easy/normal/hard); `node tests/chess.test.mjs` (perft-verified)
@@ -22,7 +22,7 @@
 
 - [x] Fix pass 1 (walls, balance, damage zones)
   - [x] Invisible walls round the whole board edge (any height, corners included) + a catch zone below (`containPlayer` in `src/zones.js`). Dropping off the platform pushes you in over the board; falling below the board puts you back on the platform.
-  - [x] Balance in windows (`src/balance.js`, one window = the 1.0 s bot-move warning). One lever: HP (~3x; pawn 6). Weak point x2.5. Ammo is finite (18 in the mag + 36 reserve); shooting an enemy piece off the board refills the reserve. `node tests/balance.test.mjs` prints the table: pawn 1.56 windows, knight/bishop 4.7, rook 6.2, queen 9.4 (weak-point shots: 0.8 / 2.1 / 2.6 / 3.9).
+  - [x] Balance in windows (`src/balance.js`, one window = the 1.0 s bot-move warning). One lever: HP (~3x; pawn 6). Weak point x2.5. Ammo is finite: 36 rounds, no reload, no reserve; shooting an enemy piece off the board gives rounds back (pawn +6, knight/bishop +12, rook +18, queen +36, max 36). `node tests/balance.test.mjs` prints the table: pawn 1.56 windows, knight/bishop 4.7, rook 6.2, queen 9.4 (weak-point shots: 0.8 / 2.1 / 2.6 / 3.9).
   - [x] Damage zones: you have 100 HP and die from a moving piece's path (orange tiles in the warning) or a knight's landing square, only while it moves, 50 damage once per move. Touching a piece never hurts. Slow regen after 5 s. `node tests/zones.test.mjs`
 
 ## Performance (why it should feel smooth)

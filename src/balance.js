@@ -6,7 +6,7 @@
 // The one lever is HP (about 3x the old values; a pawn is 2x so it still lands near 1.5 windows).
 // Gun fire rate, damage and magazine are NOT touched, so the numbers below follow directly from HP.
 
-export const MAG = 17;                 // magazine size (+1 in the chamber after a normal reload)
+export const AMMO_MAX = 36;            // the magazine holds 36 rounds. No reserve, no reload: objectives give rounds back
 export const FIRE_MS = 260;            // gun: ms between shots
 export const WINDOW_S = 1.0;           // one window, seconds (= Director warnTime)
 
@@ -14,9 +14,7 @@ export const HP = { Pawn: 6, Knight: 18, Bishop: 18, Rook: 24, Queen: 36, King: 
 export const DAMAGE = 1;               // body shot
 export const CRIT_MULT = 2.5;          // weak point (upper 28% of a piece): 2-3x
 
-// Ammo is finite: a magazine + a reserve. Objectives (shooting an enemy piece off the board) refill the reserve.
-export const START_RESERVE = 36;       // 2 spare magazines
-export const RESERVE_MAX = 90;
+// Ammo is finite. Objectives (shooting an enemy piece off the board) give rounds back, capped at AMMO_MAX.
 export const REFILL = { Pawn: 6, Knight: 12, Bishop: 12, Rook: 18, Queen: 36 };
 
 // The player: dies from damage zones (a moving piece's path / a knight's landing square), never from touching a piece.

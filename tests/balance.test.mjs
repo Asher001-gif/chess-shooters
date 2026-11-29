@@ -1,5 +1,5 @@
 // Run: node tests/balance.test.mjs   — balance is checked in WINDOWS (1 window = the 1.0 s bot-move warning), not raw numbers.
-import { HP, WINDOW_S, windowsToKill, shotsToKill, CRIT_MULT, REFILL } from '../src/balance.js';
+import { HP, WINDOW_S, windowsToKill, shotsToKill, CRIT_MULT, REFILL, AMMO_MAX } from '../src/balance.js';
 import { Director } from '../src/director.js';
 import { Chess } from '../src/chess.js';
 
@@ -15,6 +15,7 @@ ok('weak-point multiplier is 2-3x', CRIT_MULT >= 2 && CRIT_MULT <= 3, `${CRIT_MU
 ok('a weak-point pawn dies inside one window', w('Pawn', true) <= 1, w('Pawn', true).toFixed(2));
 ok('king can not be shot', HP.King === Infinity);
 ok('refill never exceeds what the kill cost (no ammo printing)', Object.keys(REFILL).every((t) => REFILL[t] <= shotsToKill(t)));
+ok('a full magazine (36) kills one queen on body shots, or ~2 on weak points', shotsToKill('Queen') <= AMMO_MAX && 2 * shotsToKill('Queen', true) <= AMMO_MAX);
 console.log('\nwindows to kill (body / weak point):');
 for (const t of ['Pawn', 'Knight', 'Bishop', 'Rook', 'Queen']) console.log(`  ${t.padEnd(7)} HP ${String(HP[t]).padStart(2)}  ${shotsToKill(t)} shots  ${w(t).toFixed(2)} / ${w(t, true).toFixed(2)}   refill +${REFILL[t]}`);
 process.exit(fails ? 1 : 0);
