@@ -26,6 +26,12 @@
   - [x] Damage zones: you have 100 HP and die from a moving piece's path (orange tiles in the warning) or a knight's landing square, only while it moves, 50 damage once per move. Touching a piece never hurts. Slow regen after 5 s. `node tests/zones.test.mjs`
   - [x] Piece collisions: every piece on the board is solid for you (cylinder hitbox from the real piece size, 0.9-1.4 m radius, 3.7-7.8 m tall, so a jump never clears one), including pieces that are sliding. Pushed into a wall by a piece, the wall wins. (The old hitbox read the wrong axes of the Z-up piece meshes and was ~2 cm wide; the weak-point test had the same axis bug and now uses the real top 28%.)
 
+- [x] Random mission events (`src/events.js`, logic tested by `node tests/events.test.mjs`). First one after ~9-14 s on the board, then every ~12-22 s, alternating, never overlapping:
+  - **Sniper**: a drone high above scans the board with a red dot. If the dot finds you, a blinking **YOU ARE TARGETED — HIDE** warning shows at the bottom and 2-3 s later it shoots. Stand behind a piece (it blocks the line from the drone; the warning turns green) and you survive; stay in the open and the mission fails.
+  - **Inspector**: a dim circle of light fades in (1.8 s telegraph), then sweeps the board (sometimes heading straight for you). Inside the bright circle = mission failed.
+  - **Retry screen**: shown on mission failed (sniper, inspector, crushed by a piece) and when the bots' game ends (checkmate / draw / flag). RETRY button or Enter reloads straight into the menu (the studio splash is skipped).
+  - Tuning lives in `EV` at the top of `src/events.js`.
+
 ## Performance (why it should feel smooth)
 - Pieces were ~660k triangles (a knight alone was 86k). `tools/optimize-pieces.mjs` decimates them to ~119k (error < 0.3% of piece size) into `assets/chess/pieces.json` + `pieces.bin` (575 KB instead of ~20 MB). Re-run it (`cd tools && npm install && node optimize-pieces.mjs`) if the source FBX in `assets-src/chess/` change; `node verify-pieces.mjs` checks the result.
 - Bot search runs in a Web Worker (`src/bot-worker.js`), so thinking never blocks a frame (falls back to the main thread if module workers are unavailable).

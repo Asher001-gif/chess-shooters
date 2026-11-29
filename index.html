@@ -110,6 +110,22 @@
   #btn-pause span{display:none}
   #rotate{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);transform:translateX(-50%);z-index:9;display:none;pointer-events:none;padding:8px 16px;border-radius:999px;background:rgba(0,0,0,.65);border:1px solid rgba(241,213,138,.5);font-size:13px;white-space:nowrap}
   @media (orientation:portrait){body.touch.playing #rotate{display:block}}
+
+  /* --- random events: warning + end screen --- */
+  #alert{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 54px);transform:translateX(-50%);z-index:4;pointer-events:none;opacity:0;white-space:nowrap;padding:8px 22px;border-radius:6px;font-weight:800;letter-spacing:.16em;font-size:clamp(14px,2.6vmin,24px);color:#fff;background:rgba(190,20,10,.82);border:2px solid #ff6a5a;text-shadow:0 1px 3px #000;transition:opacity .2s}
+  #alert.on{opacity:1;animation:blink .45s steps(2,start) infinite}
+  #alert.safe{background:rgba(20,110,50,.82);border-color:#7fe0a0;animation:none}
+  #alert.info{background:rgba(120,90,10,.82);border-color:#f1d58a;animation:none}
+  @keyframes blink{50%{opacity:.45}}
+  #end{position:fixed;inset:0;z-index:30;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;background:rgba(5,6,9,.82);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+  #end.show{display:flex;animation:endin .5s ease both}
+  @keyframes endin{from{opacity:0}to{opacity:1}}
+  #end h1{margin:0 0 .25em;font-size:clamp(30px,7vmin,64px);letter-spacing:.16em;padding-left:.16em}
+  #end[data-kind=fail] h1{color:#ff5a48}#end[data-kind=win] h1{color:#f1d58a}
+  #end p{margin:0 0 1.6em;opacity:.8;max-width:80vw}
+  #end button{font:inherit;cursor:pointer;padding:.75em 2.8em;border-radius:999px;letter-spacing:.3em;padding-left:3.1em;text-transform:uppercase;font-weight:700;color:#f1d58a;border:1px solid rgba(241,213,138,.8);background:linear-gradient(180deg,rgba(241,213,138,.2),rgba(184,146,58,.1))}
+  #end button:hover,#end button:focus-visible{background:rgba(241,213,138,.3);outline:none}
+  #end small{margin-top:1em;opacity:.5;font-size:.75rem}
 </style>
 </head>
 <body>
@@ -135,6 +151,9 @@
   <button id="btn-reload" class="tbtn" aria-label="Reload"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg><span>RELOAD</span></button>
   <button id="btn-pause" class="tbtn" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg><span>PAUSE</span></button>
 </div>
+
+<div id="alert"></div>
+<div id="end" data-kind="fail"><h1 id="end-title"></h1><p id="end-sub"></p><button id="end-retry" type="button">Retry</button><small>or press Enter</small></div>
 
 <div id="splash"><img src="assets/ui/shadow-av.png" alt="SHADOW AV"><h2>SHADOW AV</h2></div>
 

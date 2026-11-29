@@ -8,6 +8,7 @@ import { Director } from './director.js';
 import { TouchControls, prefersTouch } from './touch.js';
 import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, AMMO_MAX } from './balance.js';
 import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
+import { RandomEvents, EV } from './events.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -36,7 +37,9 @@ export const worldToSquare = (v) => {
 
 // ---------- studio splash (SHADOW AV) ----------
 const splash = document.getElementById('splash'), overlayEl = document.getElementById('overlay');
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+let quick = false;     // after RETRY the studio splash is skipped
+try { quick = sessionStorage.getItem('ch-retry') === '1'; sessionStorage.removeItem('ch-retry'); } catch { /* storage blocked */ }
+const wait = (ms) => new Promise((r) => setTimeout(r, quick ? Math.min(ms, 40) : ms));
 const splashDone = (async () => {
   await wait(150); splash.classList.add('in');       // logo + name fade in
   await wait(2700); splash.classList.add('out');     // hold, then fade out
@@ -298,7 +301,7 @@ const tracerPool = mkPool(() => {
 const sparkPool = mkPool(() => new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })));
 let tracerI = 0, sparkI = 0;
 
-function shoot() { if (locked && gun && gun.ready && player.mode === 'board') doShot(); }   // gun comes out when you land
+function shoot() { if (locked && !ended && gun && gun.ready && player.mode === 'board') doShot(); }   // gun comes out when you land
 
 function doShot() {
   if (!gun.fire()) { if (!gun.busy && gun.ammo <= 0) sfx('click'); return; }
@@ -469,6 +472,7 @@ const hooks = {
   gameOver(st) {
     bannerEl.textContent = st.result === 'timeout' ? `${st.reason.toUpperCase()} — ${st.winner} wins` : st.result === 'checkmate' ? `CHECKMATE — ${st.winner} wins` : st.result === 'stalemate' ? 'STALEMATE — draw' : `DRAW — ${st.reason}`;
     bannerEl.classList.add('on');
+    endGame('win', bannerEl.textContent, 'The bots finished their game.', 2600);
   },
 };
 
@@ -496,8 +500,8 @@ function damagePlayer(n) {
   if (player.hp <= 0) die();
 }
 function die() {
-  player.dead = true; keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = false;
-  if (touchMode) setPlaying(false); else { document.exitPointerLock?.(); setPlaying(false); }
+  player.dead = true;
+  endGame('fail', 'MISSION FAILED', 'A moving piece crushed you.', 500);
 }
 // A piece hurts only while it MOVES: along its path, or on a knight's landing square. Once per move.
 function zoneTick(dt) {
@@ -561,6 +565,107 @@ function updateCamera() {
   camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
 }
 
+// ---------- random events (src/events.js): sniper from above + inspector spotlight ----------
+// Sniper: a red dot searches the board; when it finds you a warning shows, and 2-3 s later it shoots unless a piece blocks the line. Inspector: a circle of light sweeps the board; inside it = mission failed.
+const alertEl = document.getElementById('alert');
+const endEl = document.getElementById('end'), endTitle = document.getElementById('end-title'), endSub = document.getElementById('end-sub');
+let ended = false, endTimer = 0, hiddenNow = false, hiddenAcc = 1, alertKey = '';
+const sniperPos = new THREE.Vector3();
+const eventVisuals = [];
+const addVisual = (o) => { o.visible = false; o.frustumCulled = false; scene.add(o); eventVisuals.push(o); return o; };
+const glow = (color, opacity) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false });
+
+const drone = new THREE.Group();
+drone.add(new THREE.Mesh(new THREE.SphereGeometry(1.1, 16, 12), new THREE.MeshBasicMaterial({ color: 0x20252e, fog: false })));
+const droneEye = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 8), new THREE.MeshBasicMaterial({ color: 0xff2a1a, fog: false })); droneEye.position.set(0, -0.8, 0); drone.add(droneEye);
+addVisual(drone);
+const laser = addVisual(new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 1, 6, 1, true), glow(0xff2a1a, 0.7)));
+const reticle = new THREE.Group();
+const ringA = new THREE.Mesh(new THREE.RingGeometry(0.85, 1, 40), glow(0xff3a2a, 0.9)), dotA = new THREE.Mesh(new THREE.CircleGeometry(0.18, 16), glow(0xff3a2a, 1));
+for (const m of [ringA, dotA]) { m.rotation.x = -Math.PI / 2; reticle.add(m); }
+addVisual(reticle);
+const lightGrp = new THREE.Group();
+const lightDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 56), glow(0xfff0b0, 0.4)), lightRim = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 56), glow(0xffffff, 0.9));
+const lightCone = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 1, 1, 40, 1, true), glow(0xfff0b0, 0.08));
+for (const m of [lightDisc, lightRim]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 3; m.material.polygonOffset = true; m.material.polygonOffsetFactor = -4; m.material.polygonOffsetUnits = -4; }
+lightDisc.position.y = lightRim.position.y = 0.07;
+lightGrp.add(lightDisc, lightRim, lightCone);
+addVisual(lightGrp);
+
+const Y_AXIS = new THREE.Vector3(0, 1, 0), tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3();
+function aimBeam(a, b, width) {      // stretch the thin cylinder from a to b
+  tmpA.subVectors(b, a); const len = tmpA.length();
+  laser.position.copy(a).addScaledVector(tmpA, 0.5); laser.scale.set(width, len, width);
+  laser.quaternion.setFromUnitVectors(Y_AXIS, tmpA.divideScalar(len || 1));
+}
+const losRay = new THREE.Raycaster();
+function playerHidden() {            // is a piece between the sniper and you right now?
+  tmpA.set(player.pos.x, player.pos.y + 1.0, player.pos.z); tmpB.subVectors(tmpA, sniperPos);
+  const dist = tmpB.length(); losRay.set(sniperPos, tmpB.divideScalar(dist)); losRay.far = dist - 0.3;
+  return losRay.intersectObjects(pieceMeshes.filter((m) => m.visible && !pieces[m.name].removed), false).length > 0;
+}
+function showAlert(text, cls) {
+  const key = text + '|' + cls; if (key === alertKey) return; alertKey = key;
+  alertEl.textContent = text; alertEl.className = text ? 'on ' + (cls || '') : '';
+}
+
+const missionEvents = new RandomEvents({ hooks: {
+  change(name) { if (name === 'inspector-telegraph') showAlert('INSPECTOR SWEEP — STAY OUT OF THE LIGHT', 'info'); else if (name === 'inspector-sweep' || name === 'idle') showAlert(''); },
+  fail(kind) {
+    if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
+    else { hurtEl.style.opacity = 1; endGame('fail', 'MISSION FAILED', 'The inspector spotted you in the light.', 1100); }
+  },
+} });
+const evCtx = { active: false, x: 0, z: 0, hidden: playerHidden };
+function eventsTick(dt) {
+  evCtx.active = player.mode === 'board' && !player.dead && !!director && !director.status?.over;
+  evCtx.x = player.pos.x; evCtx.z = player.pos.z;
+  const st = missionEvents.state;
+  if (st === 'sniper-search' || st === 'sniper-lock') sniperPos.set(missionEvents.sniper.x, missionEvents.sniper.y, missionEvents.sniper.z);
+  if (st === 'sniper-lock') { hiddenAcc += dt; if (hiddenAcc > 0.12) { hiddenAcc = 0; hiddenNow = playerHidden(); } }
+  missionEvents.update(dt, evCtx);
+  drawEvents(performance.now() / 1000);
+}
+function drawEvents(sec) {
+  const e = missionEvents, st = e.state, sn = st === 'sniper-search' || st === 'sniper-lock', ins = st.startsWith('inspector');
+  drone.visible = laser.visible = reticle.visible = sn;
+  if (sn) {
+    drone.position.set(e.sniper.x, e.sniper.y, e.sniper.z);
+    const lock = st === 'sniper-lock';
+    reticle.position.set(e.reticle.x, 0.08, e.reticle.z);
+    reticle.scale.setScalar(lock ? 1.6 - 0.5 * Math.min(1, e.t / 2) : 1.2);
+    ringA.material.opacity = lock ? 0.6 + 0.4 * Math.sin(sec * 24) : 0.7;
+    if (lock) { tmpB.set(player.pos.x, player.pos.y + 1.0, player.pos.z); aimBeam(drone.position, tmpB, 2.4); laser.material.opacity = 0.35 + 0.5 * Math.min(1, e.t / 2); }
+    else { tmpB.set(e.reticle.x, 0.08, e.reticle.z); aimBeam(drone.position, tmpB, 0.8); laser.material.opacity = 0.25; }
+    if (lock) showAlert(hiddenNow ? 'HIDDEN — STAY BEHIND COVER' : 'YOU ARE TARGETED — HIDE', hiddenNow ? 'safe' : '');
+    else if (alertKey && !alertKey.startsWith('|')) showAlert('');
+  }
+  lightGrp.visible = ins && e.light.on > 0.01;
+  if (lightGrp.visible) {
+    const on = e.light.on, flash = st === 'inspector-sweep' ? 0.75 + 0.25 * Math.sin(sec * 14) : 1, r = e.light.r;
+    lightGrp.position.set(e.light.x, 0, e.light.z);
+    lightDisc.scale.set(r, r, 1); lightRim.scale.set(r, r, 1); lightCone.scale.set(r, 40, r); lightCone.position.y = 20;
+    lightDisc.material.opacity = 0.42 * on * flash; lightRim.material.opacity = 0.95 * on; lightCone.material.opacity = 0.09 * on * flash;
+  }
+  if (!sn && !ins) showAlert('');
+  if (st !== 'sniper-lock') hiddenNow = false;
+}
+
+function endGame(kind, title, sub, delay = 900) {
+  if (ended) return; ended = true;
+  missionEvents.stop(); showAlert(''); touch.reset();
+  keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = keys.Space = false;
+  endTitle.textContent = title; endSub.textContent = sub; endEl.dataset.kind = kind;
+  endTimer = setTimeout(() => {
+    for (const o of eventVisuals) o.visible = false;
+    document.exitPointerLock?.(); setPlaying(false);
+    endEl.classList.add('show'); document.getElementById('end-retry').focus({ preventScroll: true });
+  }, delay);
+}
+function retry() { try { sessionStorage.setItem('ch-retry', '1'); } catch { /* storage blocked */ } location.reload(); }
+document.getElementById('end-retry').addEventListener('click', retry);
+addEventListener('keydown', (e) => { if (ended && endEl.classList.contains('show') && (e.code === 'Enter' || e.code === 'NumpadEnter')) retry(); });
+
 // ---------- main loop ----------
 let ready = false, last = performance.now();
 
@@ -584,12 +689,14 @@ function adaptResolution(rawMs, nowSec) {
 function warmUp() {
   const pooled = [...tracerPool, ...sparkPool];
   for (const f of pooled) f.obj.visible = true;
+  for (const o of eventVisuals) o.visible = true;
   tintFrom.visible = tintTo.visible = true;
   updateCamera(); renderer.compile(scene, camera);
   renderer.shadowMap.needsUpdate = true;
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera); gun.render(renderer, true);
   for (const f of pooled) f.obj.visible = false;
+  for (const o of eventVisuals) o.visible = false;
   tintFrom.visible = tintTo.visible = false;
 }
 
@@ -606,7 +713,7 @@ function updateAmmo() {
 function frame(t) {
   const raw = t - last, dt = Math.min(0.05, raw / 1000); last = t;
   if (ready && locked) adaptResolution(raw, t / 1000);
-  if (ready && locked) { if (touch.fire) shoot(); step(dt); director?.update(dt); zoneTick(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
+  if (ready && locked && !ended) { if (touch.fire) shoot(); step(dt); director?.update(dt); zoneTick(dt); eventsTick(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
   updateTints(t / 1000);
   updateHpHud(Math.min(0.05, raw / 1000));
   hintEl.classList.toggle('on', locked && player.mode === 'platform');
@@ -628,7 +735,7 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { step, damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { missionEvents, endGame, step, damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
     const chip = (t) => `<span>${t}</span>`;
     document.getElementById('controls').innerHTML = prefersTouch
       ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP')].join('')
