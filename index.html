@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Hunter</title>
+<style>
+  html,body{margin:0;height:100%;background:#0b0d12;overflow:hidden;font-family:system-ui,sans-serif;color:#eee}
+  canvas{display:block}
+  #overlay{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(5,6,10,.85);text-align:center;cursor:pointer;z-index:5}
+  #overlay h1{margin:0 0 .4em;font-size:2.4rem;letter-spacing:.05em}
+  #overlay p{margin:.2em;opacity:.8}
+  #bar{width:260px;height:6px;background:#333;border-radius:3px;margin-top:16px;overflow:hidden}
+  #bar i{display:block;height:100%;width:0;background:#e8c46a}
+  #cross{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff;box-shadow:0 0 0 1px #000;z-index:2;pointer-events:none}
+  #hud{position:fixed;left:12px;bottom:10px;font-size:13px;opacity:.85;z-index:2;pointer-events:none;text-shadow:0 1px 2px #000}
+</style>
+</head>
+<body>
+<div id="cross"></div>
+<div id="hud"></div>
+<div id="overlay">
+  <h1>CHESS HUNTER</h1>
+  <p id="msg">Loading…</p>
+  <div id="bar"><i></i></div>
+  <p style="margin-top:22px;font-size:.9rem">WASD / Arrows: move &nbsp;·&nbsp; Space: jump &nbsp;·&nbsp; Mouse: look &nbsp;·&nbsp; Left click / 5: shoot &nbsp;·&nbsp; Esc: pause</p>
+</div>
+<script type="importmap">
+{ "imports": { "three": "./lib/three/three.module.js", "three/addons/": "./lib/three/addons/" } }
+</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
