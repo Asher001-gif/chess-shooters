@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { MAG, FIRE_MS, START_RESERVE, RESERVE_MAX } from './balance.js';
 
 // The FBX stores all animations on one shared timeline; each clip is just a time window of it.
 const START = { Reload: 0, Fire: 2.83, ReloadEmpty: 3.53, Draw: 7.07 };
-export const MAG = 17;              // magazine size (+1 in the chamber after a normal reload)
+export { MAG };                    // magazine size lives in balance.js
 
 function flashTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 128;
@@ -23,7 +24,7 @@ export class Gun {
     this.scene.add(this.hemi);
     const d = new THREE.DirectionalLight(0xffffff, 2); d.position.set(-1, 2, 1); this.scene.add(d);
     this.holder = new THREE.Group(); this.scene.add(this.holder);
-    this.ready = false; this.shown = false; this.busy = false; this.ammo = MAG + 1;
+    this.ready = false; this.shown = false; this.busy = false; this.ammo = MAG + 1; this.reserve = START_RESERVE;
     this.nextShot = 0; this.flashT = 0; this.kick = 0; this.t = 0;
     this.muzzleVm = new THREE.Vector3();
   }
@@ -88,20 +89,26 @@ export class Gun {
   fire(now = performance.now()) {
     if (!this.ready || this.busy || now < this.nextShot) return false;
     if (this.ammo <= 0) { this.reload(); return false; }
-    this.ammo--; this.nextShot = now + 260;
+    this.ammo--; this.nextShot = now + FIRE_MS;
     this._play('Fire');
     this.flashT = 1; this.kick = 1;
     return true;
   }
 
   reload() {
-    if (!this.ready || this.busy || this.ammo >= MAG + 1) return;
+    if (!this.ready || this.busy || this.ammo >= MAG + 1 || this.reserve <= 0) return;
     const empty = this.ammo === 0;
     this.busy = true; this._play(empty ? 'ReloadEmpty' : 'Reload');
     const dur = empty ? 3.07 : 2.83;
     clearTimeout(this._rt);
-    this._rt = setTimeout(() => { this.ammo = empty ? MAG : MAG + 1; }, dur * 1000 * 0.75);
+    this._rt = setTimeout(() => {      // the magazine fills from the reserve
+      const take = Math.min((empty ? MAG : MAG + 1) - this.ammo, this.reserve);
+      this.ammo += take; this.reserve -= take;
+    }, dur * 1000 * 0.75);
   }
+
+  /** An objective was completed: add to the reserve. */
+  refill(n) { this.reserve = Math.min(RESERVE_MAX, this.reserve + n); }
 
   // muzzle position in the MAIN camera's world space (for tracers)
   muzzleWorld(mainCamera, out = new THREE.Vector3()) {

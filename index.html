@@ -54,6 +54,11 @@
   #banner.on{opacity:1}
   #hint{position:fixed;left:50%;bottom:16%;transform:translateX(-50%);font-size:15px;letter-spacing:.06em;z-index:3;pointer-events:none;opacity:0;transition:opacity .5s;text-shadow:0 1px 4px #000;text-align:center}
   #hint.on{opacity:.9}
+  #hp{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);transform:translateX(-50%);width:min(240px,40vw);height:9px;background:rgba(0,0,0,.55);border:1px solid #000;border-radius:5px;overflow:hidden;z-index:2;display:none;pointer-events:none}
+  body.playing #hp{display:block}
+  #hp i{display:block;height:100%;width:100%;background:#58c26a;transition:width .15s}
+  #hp.low i{background:#e0a030}
+  #hurt{position:fixed;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(200,0,0,0) 35%,rgba(200,0,0,.65) 100%)}
   #target .tb i{display:block;height:100%;width:100%;background:#d94a3d}
 
   /* --- polish: play button, ammo panel --- */
@@ -111,6 +116,8 @@
 <div id="hud"></div>
 <div id="clocks"><div id="clk-White">White <b>10:00</b></div><div id="clk-Black">Black <b>10:00</b></div></div>
 <div id="banner"></div>
+<div id="hurt"></div>
+<div id="hp"><i></i></div>
 <div id="hint">Walk off the platform edge (or press Space) to jump down onto the board</div>
 <div id="score">0<small>SCORE</small></div>
 <div id="target"><span id="tname"></span><div class="tb"><i id="tfill"></i></div></div>

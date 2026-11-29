@@ -20,6 +20,11 @@
   - [x] 4c: 10-minute clocks per side (only the side on move ticks, stop between moves, pause with the game), clock panel, flag fall ends the game (draw if no mating material)
 - [x] Flying-platform spawn: you start on a hovering platform while the bots open; walk off the edge (or Space) to drop onto the board; the gun is holstered until you land, then Draw plays. Missing the board respawns you on the platform.
 
+- [x] Fix pass 1 (walls, balance, damage zones)
+  - [x] Invisible walls round the whole board edge (any height, corners included) + a catch zone below (`containPlayer` in `src/zones.js`). Dropping off the platform pushes you in over the board; falling below the board puts you back on the platform.
+  - [x] Balance in windows (`src/balance.js`, one window = the 1.0 s bot-move warning). One lever: HP (~3x; pawn 6). Weak point x2.5. Ammo is finite (18 in the mag + 36 reserve); shooting an enemy piece off the board refills the reserve. `node tests/balance.test.mjs` prints the table: pawn 1.56 windows, knight/bishop 4.7, rook 6.2, queen 9.4 (weak-point shots: 0.8 / 2.1 / 2.6 / 3.9).
+  - [x] Damage zones: you have 100 HP and die from a moving piece's path (orange tiles in the warning) or a knight's landing square, only while it moves, 50 damage once per move. Touching a piece never hurts. Slow regen after 5 s. `node tests/zones.test.mjs`
+
 ## Performance (why it should feel smooth)
 - Pieces were ~660k triangles (a knight alone was 86k). `tools/optimize-pieces.mjs` decimates them to ~119k (error < 0.3% of piece size) into `assets/chess/pieces.json` + `pieces.bin` (575 KB instead of ~20 MB). Re-run it (`cd tools && npm install && node optimize-pieces.mjs`) if the source FBX in `assets-src/chess/` change; `node verify-pieces.mjs` checks the result.
 - Bot search runs in a Web Worker (`src/bot-worker.js`), so thinking never blocks a frame (falls back to the main thread if module workers are unavailable).

@@ -6,6 +6,8 @@ import { LEVELS } from './bot.js';
 import { BotClient } from './bot-client.js';
 import { Director } from './director.js';
 import { TouchControls, prefersTouch } from './touch.js';
+import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, START_RESERVE } from './balance.js';
+import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -14,13 +16,13 @@ const S = SQ / SRC_SQ;              // FBX units -> metres
 const BOARD_CENTER_SRC = -2.445;    // board centre in FBX units (x and z)
 const EYE = 1.7, RADIUS = 0.35, SPEED = 6, JUMP = 6, GRAVITY = 16;
 const LIMIT = 4 * SQ + 0.4;         // walkable half-size (board + a little border)
+const CATCH_Y = -1.5;                // catch zone: below the board top, above the void floor; falling past it puts you back on the platform
 const PLAT = { x: 0, z: LIMIT + 0.6, y: 10, r: 3.5 };   // the flying platform you spawn on (overhangs the board edge)
 
 // ---- game balance (tune by playing) ----
 const PLAYER_SIDE = 'White';                       // hitting your own side = friendly fire
-const HP = { Pawn: 3, Knight: 6, Bishop: 6, Rook: 8, Queen: 12, King: Infinity };   // King can't be shot
 const VALUE = { Pawn: 100, Knight: 300, Bishop: 300, Rook: 500, Queen: 900, King: 0 };
-const DAMAGE = 1, CRIT_MULT = 2, CRIT_FROM = 0.72;  // upper 28% of a piece (horse head, mitre, rook crown) = weak point
+const CRIT_FROM = 0.72;                            // upper 28% of a piece (horse head, mitre, rook crown) = weak point (HP, DAMAGE, CRIT_MULT: balance.js)
 const REPAIR_AFTER = 6, REPAIR_EVERY = 3;          // seconds untouched before a piece slowly heals, then +1 HP per interval
 const FRIENDLY_HIT = -25, FRIENDLY_KILL = -150;
 
@@ -194,7 +196,7 @@ async function loadAll() {
 let gun = null;
 
 // ---------- player ----------
-const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform' };   // 'platform' -> falling -> 'board'
+const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform', hp: PLAYER.hp, dead: false, hurtAt: -1e9, invulnUntil: 0 };   // 'platform' -> falling -> 'board'
 const keys = {};
 let locked = false, started = false, drawn = false, moving = false;
 const hintEl = document.getElementById('hint');
@@ -230,7 +232,7 @@ function setPlaying(on) {
   if (on && !started && gun) { started = true; startGame(); }   // the bots open as you spawn on the platform
   if (!on) {
     overlayArmed = false; touch.reset();
-    msg.textContent = touchMode ? 'Paused — tap to continue' : 'Paused — click to continue';
+    msg.textContent = player.dead ? (touchMode ? 'You died — tap to restart' : 'You died — click to restart') : touchMode ? 'Paused — tap to continue' : 'Paused — click to continue';
   }
 }
 function goFullscreen() {
@@ -244,6 +246,7 @@ overlay.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType
 overlay.addEventListener('click', () => {
   if (!ready || !overlayArmed) return;
   overlayArmed = false;
+  if (player.dead) { location.reload(); return; }
   initAudio();
   touchMode = lastPointerType === 'touch';
   hintEl.textContent = touchMode ? 'Walk off the platform edge (or tap JUMP) to drop onto the board' : 'Walk off the platform edge (or press Space) to jump down onto the board';
@@ -348,6 +351,7 @@ function damagePiece(p, dmg) {
 function removePiece(p, friendly) {
   p.removed = true; p.dying = 0;
   addScore(friendly ? FRIENDLY_KILL : VALUE[p.type]);
+  if (!friendly) gun?.refill(REFILL[p.type] ?? 0);      // objective done (an enemy piece shot off the board): the reserve refills
   events.dispatchEvent(new CustomEvent('pieceRemoved', { detail: { name: p.name, type: p.type, color: p.color, square: p.square } }));
   p.square = null;
 }
@@ -363,7 +367,7 @@ function updatePieces(dt, now) {
       if (k >= 1) p.mesh.visible = false;
     } else if (p.hp < p.maxHp && (now - p.lastHit) / 1000 > REPAIR_AFTER) {
       p.repairT += dt;
-      if (p.repairT >= REPAIR_EVERY) { p.repairT = 0; p.hp++; }
+      if (p.repairT >= REPAIR_EVERY) { p.repairT = 0; p.hp = Math.min(p.maxHp, p.hp + 1); }
     }
     if (p.flash > 0) { p.flash = Math.max(0, p.flash - dt * 4); mat.emissive.setRGB(p.flash * 0.95, p.flash * 0.05, p.flash * 0.05); }
   }
@@ -380,6 +384,11 @@ const tintMat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true
 const tintFrom = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xffc23a));
 const tintTo = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xff3a2a));
 for (const t of [tintFrom, tintTo]) { t.rotation.x = -Math.PI / 2; t.visible = false; t.renderOrder = 2; scene.add(t); }
+// the path a moving piece will sweep (damage zone): orange tiles between 'from' and 'to'
+const pathMat = tintMat(0xff7a1a);
+const pathTints = Array.from({ length: 12 }, () => { const t = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), pathMat); t.rotation.x = -Math.PI / 2; t.visible = false; t.renderOrder = 2; scene.add(t); return t; });
+const hidePath = () => { for (const t of pathTints) t.visible = false; };
+let zone = null;            // live damage zone while a bot move animates: { mv, squares:Set, k, hit }
 const sqWorld = (i) => squareToWorld(i & 7, (i >> 3) + 1);
 const clockEls = { White: document.getElementById('clk-White'), Black: document.getElementById('clk-Black') };
 const fmt = (s) => { s = Math.max(0, Math.ceil(s)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -396,7 +405,7 @@ function updateClocks() {
 function updateTints(sec) {
   updateClocks();
   const a = 0.3 + 0.25 * Math.sin(sec * 10);
-  tintFrom.material.opacity = a * 0.7; tintTo.material.opacity = a;
+  tintFrom.material.opacity = a * 0.7; tintTo.material.opacity = a; pathMat.opacity = a * 0.85;
 }
 
 function killVisual(c) { if (c && !c.removed) { c.removed = true; c.dying = 0; c.square = null; } }   // bot capture: no score, no event
@@ -414,19 +423,23 @@ const hooks = {
     const a = sqWorld(mv.from), b = sqWorld(mv.to);
     tintFrom.position.set(a.x, 0.04, a.z); tintTo.position.set(b.x, 0.04, b.z);
     tintFrom.visible = tintTo.visible = true;
+    // damage zone preview: every square the move sweeps (a knight has none: only its landing square, already red)
+    pathSquares(mv).filter((i) => i !== mv.to).slice(0, pathTints.length).forEach((i, n) => { const w = sqWorld(i); pathTints[n].position.set(w.x, 0.03, w.z); pathTints[n].visible = true; });
   },
-  unwarn() { tintFrom.visible = tintTo.visible = false; },
+  unwarn() { tintFrom.visible = tintTo.visible = false; hidePath(); },
   moveStart(mv) {
     const entry = (name, from, to) => {
       const p = pieces[name], a = sqWorld(from), b = sqWorld(to);
       p.square = sqName(to);
       return { p, from: p.mesh.position.clone(), delta: new THREE.Vector3((b.x - a.x) / S, 0, (b.z - a.z) / S) };
     };
+    zone = { mv, squares: new Set(pathSquares(mv)), k: 0, hit: false };      // the damage zone goes live with the move
     moveAnim = [entry(mv.piece.name, mv.from, mv.to)];
     if (mv.castle) moveAnim.push(entry(mv.castle.rook.name, mv.castle.rf, mv.castle.rt));
     if (mv.capture) { const c = pieces[mv.capture.name]; if (c) c.doomed = true; }
   },
   animate(mv, k) {
+    if (zone) zone.k = k;
     if (!moveAnim) return;
     shadowDirty = true;
     const knight = mv.piece.type === 'Knight';
@@ -443,6 +456,7 @@ const hooks = {
     }
   },
   moveEnd(mv) {
+    zone = null;                                       // the move is over: nothing hurts any more
     shadowDirty = true;
     for (const e of moveAnim || []) {
       e.p.mesh.position.copy(e.from).add(e.delta);
@@ -471,6 +485,35 @@ function startGame() {
 // the player shot a piece off the board: the brain forgets it and the bots re-think
 events.addEventListener('pieceRemoved', (e) => { if (brain && brain.removePiece(e.detail.name)) director.notifyRemoval(); });
 
+// ---------- player health: you die from a damage zone, never from touching a piece ----------
+const hpEl = document.getElementById('hp'), hpFill = hpEl.querySelector('i'), hurtEl = document.getElementById('hurt');
+let hpW = '';
+function damagePlayer(n) {
+  const now = performance.now() / 1000;
+  if (player.dead || now < player.invulnUntil) return;
+  player.hp = Math.max(0, player.hp - n); player.hurtAt = now; player.invulnUntil = now + PLAYER.iframes;
+  hurtEl.style.opacity = 1;
+  if (player.hp <= 0) die();
+}
+function die() {
+  player.dead = true; keys.KeyW = keys.KeyA = keys.KeyS = keys.KeyD = false;
+  if (touchMode) setPlaying(false); else { document.exitPointerLock?.(); setPlaying(false); }
+}
+// A piece hurts only while it MOVES: along its path, or on a knight's landing square. Once per move.
+function zoneTick(dt) {
+  const now = performance.now() / 1000;
+  if (!player.dead && player.hp < PLAYER.hp && now - player.hurtAt > PLAYER.regenAfter) player.hp = Math.min(PLAYER.hp, player.hp + PLAYER.regenPerSec * dt);
+  if (!zone || zone.hit || player.dead || player.mode !== 'board' || player.pos.y > PLAYER.zoneHeight) return;
+  const mover = pieces[zone.mv.piece.name];
+  if (!mover || mover.removed || !zoneActive(zone.mv, zone.k)) return;     // shot dead mid-move, or a knight still vanished
+  if (zone.squares.has(squareAt(player.pos.x, player.pos.z, SQ))) { zone.hit = true; damagePlayer(PLAYER.zoneDamage); }
+}
+function updateHpHud(dt) {
+  const w = (100 * player.hp / PLAYER.hp) + '%';
+  if (w !== hpW) { hpW = w; hpFill.style.width = w; hpEl.classList.toggle('low', player.hp <= PLAYER.hp * 0.5); }
+  const o = Math.max(0, parseFloat(hurtEl.style.opacity || 0) - dt * 1.6); hurtEl.style.opacity = o;
+}
+
 const wpTmp = new THREE.Vector3();
 function step(dt) {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + touch.moveY;
@@ -495,12 +538,9 @@ function step(dt) {
     player.pos.y = ground; player.vy = 0; player.onGround = true;
     if (player.mode === 'platform' && ground === 0) { player.mode = 'board'; if (!drawn && gun) { drawn = true; gun.draw(); } }   // landed: draw the gun
   } else player.onGround = false;
-  if (player.mode === 'platform' && player.pos.y < -6) { player.pos.set(PLAT.x, PLAT.y, PLAT.z); player.vy = 0; player.onGround = true; }   // missed the board: back on the platform
-
-  // keep on the board (only once you have landed)
-  if (player.mode === 'board') {
-    player.pos.x = Math.max(-LIMIT, Math.min(LIMIT, player.pos.x));
-    player.pos.z = Math.max(-LIMIT, Math.min(LIMIT, player.pos.z));
+  // invisible walls round the whole board edge + a catch zone below (zones.js): nobody walks off or hides in a gap
+  if (containPlayer(player.pos, { limit: LIMIT, wallTopY: PLAT.y - 0.6, catchY: CATCH_Y, hard: player.mode === 'board', dt }) === 'caught') {
+    player.pos.set(PLAT.x, PLAT.y, PLAT.z); player.vy = 0; player.onGround = true; player.mode = 'platform';
   }
 
   // pieces are solid (you can jump over a pawn: low pieces only block below their height)
@@ -554,10 +594,11 @@ function warmUp() {
 }
 
 const ammoEl = document.getElementById('ammo'), ammoNum = ammoEl.querySelector('b'), ammoCap = ammoEl.querySelector('small'), ammoNote = ammoEl.querySelector('em');
-ammoCap.textContent = '/ ' + (MAG + 1);
+ammoCap.textContent = '/ ' + START_RESERVE;
 function updateAmmo() {
   if (!gun) return;
-  const a = String(gun.ammo), note = gun.busy ? '' : (gun.ammo <= 3 ? (touchMode ? 'TAP RELOAD' : 'PRESS R') : '');
+  const a = String(gun.ammo), note = gun.busy ? '' : (gun.ammo <= 3 ? (gun.reserve <= 0 ? 'NO RESERVE — SHOOT A PIECE' : touchMode ? 'TAP RELOAD' : 'PRESS R') : '');
+  const cap = '/ ' + gun.reserve; if (ammoCap.textContent !== cap) ammoCap.textContent = cap;
   if (ammoNum.textContent !== a) ammoNum.textContent = a;
   if (ammoNote.textContent !== note) ammoNote.textContent = note;
   ammoEl.classList.toggle('low', gun.ammo <= 3);
@@ -566,8 +607,9 @@ function updateAmmo() {
 function frame(t) {
   const raw = t - last, dt = Math.min(0.05, raw / 1000); last = t;
   if (ready && locked) adaptResolution(raw, t / 1000);
-  if (ready && locked) { if (touch.fire) shoot(); step(dt); director?.update(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
+  if (ready && locked) { if (touch.fire) shoot(); step(dt); director?.update(dt); zoneTick(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
   updateTints(t / 1000);
+  updateHpHud(Math.min(0.05, raw / 1000));
   hintEl.classList.toggle('on', locked && player.mode === 'platform');
   updateCamera();
   gun?.update(dt, moving && player.onGround && locked);
@@ -578,7 +620,7 @@ function frame(t) {
     if (f.life <= 0) f.obj.visible = false;
   }
   hudAcc += raw;
-  if (hudAcc > 120) { hudAcc = 0; updateAmmo(); hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
+  if (hudAcc > 120) { hudAcc = 0; updateAmmo(); hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${gun ? gun.reserve : 0}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
   renderer.shadowMap.needsUpdate = shadowDirty; shadowDirty = false;     // static shadows: redraw only when something moved
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
@@ -587,7 +629,7 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
     const chip = (t) => `<span>${t}</span>`;
     document.getElementById('controls').innerHTML = prefersTouch
       ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP'), chip('RELOAD')].join('')
