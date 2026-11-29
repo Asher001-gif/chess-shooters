@@ -6,7 +6,7 @@
 
 **Controls:** WASD / arrows move · Space jump · mouse look · left click or `5` shoot · Esc pause
 
-**Layout:** `index.html`, `src/main.js`, `assets/chess/*.fbx`, `lib/three/`
+**Layout:** `index.html`, `src/` (game + chess brain + bots), `assets/` (shipped), `assets-src/` (heavy source FBX, not shipped), `tools/` (offline asset tools), `lib/three/`
 
 ## Progress
 - [x] Step 1: board + 32 named pieces, first-person movement, jump, piece collision, shoot ray stub
@@ -17,3 +17,11 @@
   - [x] 4b: bots play on the board (`src/director.js` turn loop: think → warning tint → move → resolve); sliders glide, knights vanish/reappear, castling, promotion to queen, bot captures, shot pieces make the bots re-think; checkmate/stalemate/draw banner; `node tests/director.test.mjs`
   - [x] 4c: 10-minute clocks per side (only the side on move ticks, stop between moves, pause with the game), clock panel, flag fall ends the game (draw if no mating material)
 - [x] Flying-platform spawn: you start on a hovering platform while the bots open; walk off the edge (or Space) to drop onto the board; the gun is holstered until you land, then Draw plays. Missing the board respawns you on the platform.
+
+## Performance (why it should feel smooth)
+- Pieces were ~660k triangles (a knight alone was 86k). `tools/optimize-pieces.mjs` decimates them to ~119k (error < 0.3% of piece size) into `assets/chess/pieces.json` + `pieces.bin` (575 KB instead of ~20 MB). Re-run it (`cd tools && npm install && node optimize-pieces.mjs`) if the source FBX in `assets-src/chess/` change; `node verify-pieces.mjs` checks the result.
+- Bot search runs in a Web Worker (`src/bot-worker.js`), so thinking never blocks a frame (falls back to the main thread if module workers are unavailable).
+- Shadows are static and only redrawn when a piece moves / dies.
+- Adaptive resolution: render scale drops a little when frames get slow and creeps back up when there is headroom.
+- Shaders, textures and the audio context are warmed up on the loading screen; tracers and sparks are pooled; per-frame DOM writes are throttled.
+- Tests: `node tests/chess.test.mjs`, `node tests/director.test.mjs`, `node tests/worker.test.mjs`.

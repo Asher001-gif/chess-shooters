@@ -70,6 +70,20 @@ export class Chess {
     return g;
   }
 
+  /** Plain-data copy of the position (for the bot worker). */
+  snapshot() {
+    return {
+      turn: this.turn, halfmove: this.halfmove, ep: this.ep ? { sq: this.ep.sq, pawn: this.ep.pawn.name } : null,
+      pieces: this.board.filter(Boolean).map((p) => ({ name: p.name, type: p.type, color: p.color, square: sqName(p.sq), moved: p.moved })),
+    };
+  }
+  static fromSnapshot(s) {
+    const g = new Chess(s.pieces, s.turn);
+    g.halfmove = s.halfmove;
+    g.ep = s.ep ? { sq: s.ep.sq, pawn: g.pieces[s.ep.pawn] } : null;
+    return g;
+  }
+
   // ---------- attacks / check ----------
   attacked(sq, by) {
     const b = this.board, f = sq & 7, r = sq >> 3;

@@ -13,10 +13,20 @@ export class Director {
     this.clocks = { White: clock, Black: clock };   // seconds left
     this.onClock = null;                            // side whose clock is running (null = stopped)
     this.phase = 'idle'; this.t = 0; this.limit = 0; this.plan = null; this.status = null; this.dur = 1;
+    this.token = 0; this.found = undefined;      // async search: found === undefined means still searching
   }
   _go(phase, limit = 0) { this.phase = phase; this.t = 0; this.limit = limit; this.hooks.phase?.(phase, this.brain.turn); }
   start() { if (this.phase === 'idle') this._thinking(); }
-  _thinking() { this.onClock = this.brain.turn; this._go('thinking', this.think()); }
+  _thinking() { this.onClock = this.brain.turn; this._go('thinking', this.think()); this._search(); }
+
+  /** Start a search for brain.turn. choose() may return a move or a Promise (bot worker); stale answers are dropped. */
+  _search() {
+    const token = ++this.token; this.found = undefined;
+    const r = this.choose(this.brain);
+    if (r && typeof r.then === 'function') {
+      r.then((m) => { if (token !== this.token) return; if (m === false) this._search(); else this.found = m ?? null; });
+    } else this.found = r ?? null;
+  }
 
   /** Seconds a move takes to animate: sliders glide at a steady speed, knights vanish and reappear. */
   duration(m) {
@@ -26,8 +36,8 @@ export class Director {
     return Math.max(0.6, 0.5 * d);
   }
 
-  _plan() {
-    this.plan = this.choose(this.brain);
+  _commit() {
+    this.plan = this.found; this.found = undefined;
     if (!this.plan) { this._resolve(); return false; }
     this._go('warning', this.warnTime); this.hooks.warn?.(this.plan);
     return true;
@@ -56,7 +66,7 @@ export class Director {
     this.t += dt;
     switch (this.phase) {
       case 'thinking':
-        if (this.t >= this.limit) this._plan();
+        if (this.t >= this.limit && this.found !== undefined) this._commit();   // waits for the search if it is still running
         break;
       case 'warning':
         if (this.t >= this.limit) {
@@ -86,6 +96,11 @@ export class Director {
 
   /** Call after brain.removePiece() succeeded (the player shot a piece). */
   notifyRemoval() {
-    if (this.phase === 'warning') { this.hooks.unwarn?.(); this._plan(); }   // the planned move may be stale: bots re-think
+    this.token++;                                   // any search in flight is about a position that no longer exists
+    if (this.phase === 'warning') {                 // the planned move may be stale: bots re-think at once
+      this.hooks.unwarn?.(); this.plan = null;
+      this._go('thinking', 0); this._search();
+      if (this.found !== undefined) this._commit();
+    } else if (this.phase === 'thinking') this._search();
   }
 }

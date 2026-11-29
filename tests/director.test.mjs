@@ -91,4 +91,23 @@ const tick = (d, n, dt = 0.05) => { for (let i = 0; i < n; i++) d.update(dt); };
   d.start(); tick(d, 30);
   eq('K vs K flag = draw', over.result, 'draw');
 }
+// async search (bot worker): the director waits for it, and drops answers about stale positions
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+{
+  const brain = Chess.standard(); let calls = 0, started = 0;
+  const choose = (b) => { calls++; return new Promise((res) => { const m = chooseMove(b, { ...LEVELS.easy }); setTimeout(() => res(m), 40); }); };
+  const d = new Director({ brain, choose, think: () => 0.05, warnTime: 0.1, hooks: { moveStart: () => started++ } });
+  d.start();
+  d.update(0.1); d.update(0.1);      // think time is over, but the search has not answered yet
+  eq('waits for the async search', d.phase, 'thinking');
+  await sleep(80); d.update(0.01);
+  eq('moves on once the answer arrives', d.phase, 'warning');
+  // shoot while the next search is pending: its answer is stale and must be ignored
+  for (let i = 0; i < 40 && d.phase !== 'thinking'; i++) { d.update(0.05); await sleep(1); }
+  const before = calls; brain.removePiece('Pawn_Black_02'); d.notifyRemoval();
+  eq('removal starts a fresh search', calls, before + 1);
+  for (let i = 0; i < 200; i++) { d.update(0.05); await sleep(5); }
+  eq('game kept going with async searches', brain.moveLog.length >= 3, true);
+  eq('removed pawn never reappeared', brain.squareOf('Pawn_Black_02'), null);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

@@ -58,4 +58,12 @@ for (const level of ['easy', 'normal']) {
   eq(`bots (${level}) played legally`, ok, true);
   console.log(`      ${level}: ${n} plies, ${st.over ? st.reason : 'ply cap'}, ${Date.now() - t0}ms`);
 }
+// snapshot round trip (what the bot worker receives): same position, same legal moves, en passant + castling kept
+{
+  const g = Chess.fromFEN('r3k2r/pppp1ppp/8/3Pp3/8/8/PPP1PPPP/R3K2R w KQkq e6 0 1');
+  const h = Chess.fromSnapshot(JSON.parse(JSON.stringify(g.snapshot())));
+  const ucis = (x) => x.legalMoves().map((m) => x.uci(m)).sort().join(' ');
+  eq('snapshot: same key', h.key(), g.key()); eq('snapshot: same legal moves', ucis(h), ucis(g));
+  eq('snapshot: en passant available', h.legalMoves().some((m) => m.epCapture), true);
+}
 console.log(fails ? `\n${fails} FAILED` : '\nall passed'); process.exit(fails ? 1 : 0);

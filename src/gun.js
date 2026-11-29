@@ -127,8 +127,8 @@ export class Gun {
 
   resize(aspect) { this.camera.aspect = aspect; this.camera.updateProjectionMatrix(); }
 
-  render(renderer) {
-    if (!this.ready || !this.shown) return;   // holstered until the draw (landing)
+  render(renderer, force = false) {
+    if (!this.ready || (!this.shown && !force)) return;   // holstered until the draw (landing); force = warm-up render
     renderer.clearDepth();
     renderer.render(this.scene, this.camera);
   }

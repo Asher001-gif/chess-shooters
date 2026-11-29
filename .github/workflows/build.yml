@@ -15,6 +15,7 @@ jobs:
         uses: actions/checkout@v4
 
       # Chess Hunter is plain HTML + ES modules (three.js is vendored in lib/), so "build" = copy the game files.
+      # assets-src/ (heavy source FBX) and tools/ are NOT shipped; the optimised pieces live in assets/chess/pieces.*
       # itch.io needs index.html at the root of the zip.
       - name: Assemble dist
         run: |
@@ -23,6 +24,8 @@ jobs:
           cp -r src lib assets dist/
           test -f dist/index.html
           test -f dist/assets/chess/Chess_Board_Collection.fbx
+          test -f dist/assets/chess/pieces.json
+          test -f dist/assets/chess/pieces.bin
           test -f dist/assets/Glock17/Glock17.fbx
 
       # Download "itch-game-zip" from the run's Artifacts and upload it to itch.io (HTML5, "played in browser").

@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { Gun, MAG } from './gun.js';
 import { Chess, sqName } from './chess.js';
-import { chooseMove, LEVELS } from './bot.js';
+import { LEVELS } from './bot.js';
+import { BotClient } from './bot-client.js';
 import { Director } from './director.js';
 
 // ---------- constants ----------
@@ -42,11 +43,15 @@ const splashDone = (async () => {
 const stepDone = (id) => document.getElementById('st-' + id)?.classList.add('done');
 
 // ---------- renderer / scene ----------
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+const MAX_PR = Math.min(devicePixelRatio, 2);
+let pixelRatio = MAX_PR;
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(pixelRatio);
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;     // the shadow pass is only redrawn when a piece actually moves (see shadowDirty)
+let shadowDirty = true;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -94,6 +99,7 @@ scene.add(chess);
 // The game's piece table: pieces are tracked by NAME, never by square.
 export const pieces = {};   // name -> { name, type, color, square, mesh, radius }
 const pieceMeshes = [];
+let pieceList = [];                       // cached Object.values(pieces): no per-frame array allocation
 export const events = new EventTarget();   // 'pieceRemoved' -> the chess brain (step 4) listens to this
 let score = 0;
 
@@ -123,6 +129,30 @@ function setupBoard(obj) {
   chess.add(obj);
 }
 
+// Pieces come from assets/chess/pieces.json + pieces.bin (decimated by tools/optimize-pieces.mjs: ~119k triangles instead of ~660k).
+async function loadPieceData() {
+  const [meta, bin] = await Promise.all([fetch('assets/chess/pieces.json').then((r) => r.json()), fetch('assets/chess/pieces.bin').then((r) => r.arrayBuffer())]);
+  const geos = meta.geometries.map((g) => {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(bin, g.pos, g.vertices * 3), 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(bin, g.nrm, g.vertices * 3), 3));
+    geo.setIndex(new THREE.BufferAttribute(g.wide ? new Uint32Array(bin, g.idx, g.indices) : new Uint16Array(bin, g.idx, g.indices), 1));
+    geo.computeBoundingBox(); geo.computeBoundingSphere();
+    return geo;
+  });
+  return { meta, geos };
+}
+function buildPieceSet(data, color) {
+  const grp = new THREE.Group();
+  for (const m of data.meta.meshes) {
+    if (m.color !== color) continue;
+    const mesh = new THREE.Mesh(data.geos[m.geo], new THREE.MeshStandardMaterial());
+    mesh.name = m.name; mesh.position.fromArray(m.position); mesh.quaternion.fromArray(m.quaternion); mesh.scale.fromArray(m.scale);
+    grp.add(mesh);
+  }
+  return grp;
+}
+
 function setupPieces(obj, color) {
   const mat = color === 'White'
     ? () => new THREE.MeshStandardMaterial({ color: 0xece6d8, roughness: 0.3 })
@@ -144,17 +174,19 @@ function setupPieces(obj, color) {
 async function loadAll() {
   const gunObj = new Gun(innerWidth / innerHeight);
   const tick = (id) => (v) => { stepDone(id); return v; };
-  const [board, black, white] = await Promise.all([
+  const [board, pdata] = await Promise.all([
     load('assets/chess/Chess_Board_Collection.fbx').then(tick('board')),
-    load('assets/chess/Black_Chess_Pieces.fbx').then(tick('black')),
-    load('assets/chess/White_Chess_Pieces.fbx').then(tick('white')),
+    loadPieceData().then((d) => { stepDone('black'); stepDone('white'); progress.pieces = 2; return d; }),
     gunObj.load('assets/Glock17/Glock17.fbx', onProg('gun')).then(tick('gun')),
   ]);
-  setupBoard(board); setupPieces(black, 'Black'); setupPieces(white, 'White');
+  setupBoard(board); setupPieces(buildPieceSet(pdata, 'Black'), 'Black'); setupPieces(buildPieceSet(pdata, 'White'), 'White');
+  pieceList = Object.values(pieces);
   gun = gunObj;
   scene.updateMatrixWorld(true);
   const v = new THREE.Vector3();
   for (const p of Object.values(pieces)) { p.mesh.getWorldPosition(v); p.square = worldToSquare(v); }
+  shadowDirty = true;
+  warmUp();
   console.log('Pieces:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
 }
 
@@ -175,7 +207,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR' && locked && player.mode === 'board') gun?.reload();
 });
 addEventListener('keyup', (e) => { keys[e.code] = false; });
-overlay.addEventListener('click', () => { if (ready) renderer.domElement.requestPointerLock(); });
+overlay.addEventListener('click', () => { if (ready) { initAudio(); renderer.domElement.requestPointerLock(); } });
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
@@ -193,27 +225,37 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 // ---------- shooting ----------
 const ray = new THREE.Raycaster();
 let lastHit = '';
-const fx = [];                                   // short-lived tracers / sparks
 const sparkTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d');
   const r = g.createRadialGradient(16, 16, 1, 16, 16, 16); r.addColorStop(0, '#fff'); r.addColorStop(0.4, '#ffc866'); r.addColorStop(1, 'rgba(255,120,0,0)');
   g.fillStyle = r; g.fillRect(0, 0, 32, 32); return new THREE.CanvasTexture(c); })();
 
 let actx = null, noise = null;
-function sfx(kind) {
+function initAudio() {      // on the first click (a user gesture), so the first shot doesn't stall
   actx ??= new (window.AudioContext || window.webkitAudioContext)();
+  if (actx.state === 'suspended') actx.resume();
+  if (!noise) { noise = actx.createBuffer(1, actx.sampleRate * 0.3, actx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+}
+function sfx(kind) {
+  initAudio();
   const t = actx.currentTime, out = actx.createGain(); out.connect(actx.destination);
   if (kind === 'click') {
     const o = actx.createOscillator(); o.type = 'square'; o.frequency.value = 1500; o.connect(out);
     out.gain.setValueAtTime(0.08, t); out.gain.exponentialRampToValueAtTime(0.001, t + 0.04); o.start(t); o.stop(t + 0.05); return;
   }
-  if (!noise) { noise = actx.createBuffer(1, actx.sampleRate * 0.3, actx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
   const n = actx.createBufferSource(); n.buffer = noise; const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 3500;
   n.connect(f); f.connect(out); out.gain.setValueAtTime(0.5, t); out.gain.exponentialRampToValueAtTime(0.001, t + 0.25); n.start(t);
   const o = actx.createOscillator(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.15);
   const og = actx.createGain(); og.gain.setValueAtTime(0.6, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.18); o.connect(og); og.connect(actx.destination); o.start(t); o.stop(t + 0.2);
 }
 
-function addFx(obj, life) { scene.add(obj); fx.push({ obj, life, max: life }); }
+const POOL = 8;
+const mkPool = (make) => Array.from({ length: POOL }, () => { const obj = make(); obj.visible = false; obj.frustumCulled = false; scene.add(obj); return { obj, life: 0, max: 1 }; });
+const tracerPool = mkPool(() => {
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+  return new THREE.Line(g, new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true }));
+});
+const sparkPool = mkPool(() => new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })));
+let tracerI = 0, sparkI = 0;
 
 function shoot() { if (locked && gun && gun.ready && player.mode === 'board') doShot(); }   // gun comes out when you land
 
@@ -228,14 +270,15 @@ function doShot() {
   if (hit) onPieceHit(hit.object.name, hit);
   // tracer from the muzzle to the impact point
   const start = gun.muzzleWorld(camera);
-  const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([start, end]), new THREE.LineBasicMaterial({ color: 0xffe9a0, transparent: true }));
-  addFx(line, 0.08);
-  if (hit) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: sparkTex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false })); sp.position.copy(end); sp.scale.setScalar(0.5); addFx(sp, 0.12); }
+  const tr = tracerPool[tracerI++ % POOL], pa = tr.obj.geometry.attributes.position;
+  pa.setXYZ(0, start.x, start.y, start.z); pa.setXYZ(1, end.x, end.y, end.z); pa.needsUpdate = true;
+  tr.life = tr.max = 0.08; tr.obj.visible = true;
+  if (hit) { const sp = sparkPool[sparkI++ % POOL]; sp.obj.position.copy(end); sp.obj.scale.setScalar(0.5); sp.life = sp.max = 0.12; sp.obj.visible = true; }
 }
 
 // ---------- damage, HP, removal ----------
 const targetEl = document.getElementById('target'), tName = document.getElementById('tname'), tFill = document.getElementById('tfill'), scoreEl = document.getElementById('score');
-let targetUntil = 0, targetPiece = null;
+let targetUntil = 0, targetPiece = null, tFillW = '';
 const pretty = (p) => `${p.color} ${p.type}`;
 function showTarget(p, text) {
   targetPiece = p; targetUntil = performance.now() + 2500;
@@ -272,13 +315,13 @@ function removePiece(p, friendly) {
 }
 
 function updatePieces(dt, now) {
-  for (const p of Object.values(pieces)) {
+  for (const p of pieceList) {
     const mat = p.mesh.material;
     if (p.removed) {
       if (!p.mesh.visible) continue;
       p.dying += dt; const k = Math.min(1, p.dying / 0.6);
       p.mesh.rotation.z = k * 1.3; p.mesh.scale.copy(p.baseScale).multiplyScalar(1 - k * k);
-      p.flash = Math.max(p.flash, 0.7);
+      p.flash = Math.max(p.flash, 0.7); shadowDirty = true;
       if (k >= 1) p.mesh.visible = false;
     } else if (p.hp < p.maxHp && (now - p.lastHit) / 1000 > REPAIR_AFTER) {
       p.repairT += dt;
@@ -288,7 +331,7 @@ function updatePieces(dt, now) {
   }
   if (targetPiece) {
     if (now > targetUntil) { targetEl.classList.remove('on'); targetPiece = null; }
-    else tFill.style.width = (targetPiece.type === 'King' ? 100 : 100 * targetPiece.hp / targetPiece.maxHp) + '%';
+    else { const w = (targetPiece.type === 'King' ? 100 : 100 * targetPiece.hp / targetPiece.maxHp) + '%'; if (w !== tFillW) { tFillW = w; tFill.style.width = w; } }
   }
 }
 
@@ -306,9 +349,10 @@ function updateClocks() {
   if (!director) return;
   for (const c of ['White', 'Black']) {
     const el = clockEls[c], left = director.clocks[c];
-    el.querySelector('b').textContent = fmt(left);
-    el.classList.toggle('run', director.onClock === c);
-    el.classList.toggle('low', left < 30);
+    const txt = fmt(left), run = director.onClock === c, low = left < 30;
+    if (el._t !== txt) { el._t = txt; el.querySelector('b').textContent = txt; }
+    if (el._r !== run) { el._r = run; el.classList.toggle('run', run); }
+    if (el._l !== low) { el._l = low; el.classList.toggle('low', low); }
   }
 }
 function updateTints(sec) {
@@ -324,7 +368,7 @@ function promote(p) {
   if (!q) return;
   p.type = 'Queen'; p.hp = p.maxHp = HP.Queen;
   p.mesh.geometry = q.mesh.geometry; p.mesh.rotation.copy(q.baseRot);
-  p.baseScale.copy(q.baseScale); p.mesh.scale.copy(q.baseScale); p.radius = q.radius;
+  p.baseScale.copy(q.baseScale); p.mesh.scale.copy(q.baseScale); p.radius = q.radius; shadowDirty = true;
 }
 
 const hooks = {
@@ -346,6 +390,7 @@ const hooks = {
   },
   animate(mv, k) {
     if (!moveAnim) return;
+    shadowDirty = true;
     const knight = mv.piece.type === 'Knight';
     for (const e of moveAnim) {
       if (e.p.removed) continue;                       // shot while moving: its death animation takes over
@@ -360,6 +405,7 @@ const hooks = {
     }
   },
   moveEnd(mv) {
+    shadowDirty = true;
     for (const e of moveAnim || []) {
       e.p.mesh.position.copy(e.from).add(e.delta);
       if (!e.p.removed) e.p.mesh.scale.copy(e.p.baseScale);
@@ -379,13 +425,15 @@ function startGame() {
   brain = new Chess(Object.values(pieces).filter((p) => p.square).map((p) => ({ name: p.name, type: p.type, color: p.color, square: p.square })));
   if (!brain.king.White || !brain.king.Black) { console.error('Chess brain: a king is missing, bots disabled'); brain = null; return; }
   if (brain.key().slice(0, 64) !== Chess.standard().key().slice(0, 64)) console.warn('Chess brain: pieces are not on the standard start squares:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
-  director = new Director({ brain, choose: (b) => chooseMove(b, LEVELS.normal), hooks, clock: 600 });
+  const bots = new BotClient(LEVELS.normal);   // search runs in a worker: never blocks a frame
+  director = new Director({ brain, choose: (b) => bots.choose(b), hooks, clock: 600 });
   director.start();
 }
 
 // the player shot a piece off the board: the brain forgets it and the bots re-think
 events.addEventListener('pieceRemoved', (e) => { if (brain && brain.removePiece(e.detail.name)) director.notifyRemoval(); });
 
+const wpTmp = new THREE.Vector3();
 function step(dt) {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -418,8 +466,8 @@ function step(dt) {
   }
 
   // pieces are solid (you can jump over a pawn: low pieces only block below their height)
-  const wp = new THREE.Vector3();
-  for (const p of Object.values(pieces)) {
+  const wp = wpTmp;
+  for (const p of pieceList) {
     if (p.removed || !p.mesh.visible) continue;
     p.mesh.getWorldPosition(wp);
     const topY = p.mesh.geometry.boundingBox.max.y * S;
@@ -437,17 +485,53 @@ function updateCamera() {
 
 // ---------- main loop ----------
 let ready = false, last = performance.now();
+
+// Adaptive resolution: if frames get slow the render resolution drops a little, then creeps back up when there is headroom.
+let perfAcc = 0, perfN = 0, perfWin = 0, perfBackoff = 8, lastDrop = -1e9, lastRaise = -1e9, hudAcc = 0;
+function adaptResolution(rawMs, nowSec) {
+  if (rawMs > 250) return;                         // tab was hidden / debugger pause: not a real measurement
+  perfAcc += rawMs; perfN++; perfWin += rawMs;
+  if (perfWin < 2000) return;
+  const avg = perfAcc / perfN; perfAcc = perfN = perfWin = 0;
+  if (avg > 21 && pixelRatio > 0.6) {              // under ~48 fps: render fewer pixels
+    if (nowSec - lastRaise < 15) perfBackoff = Math.min(60, perfBackoff * 2);   // it struggled right after a raise: wait longer next time
+    pixelRatio = Math.max(0.6, pixelRatio - 0.15); lastDrop = nowSec; renderer.setPixelRatio(pixelRatio);
+  } else if (avg < 17.8 && pixelRatio < MAX_PR && nowSec - lastDrop > perfBackoff) {
+    pixelRatio = Math.min(MAX_PR, pixelRatio + 0.1); lastRaise = nowSec; renderer.setPixelRatio(pixelRatio);
+  }
+}
+
+// Compile every shader and upload every texture while the loading screen still covers the scene,
+// so nothing hitches on the first warning glow, first shot, or the landing draw.
+function warmUp() {
+  const pooled = [...tracerPool, ...sparkPool];
+  for (const f of pooled) f.obj.visible = true;
+  tintFrom.visible = tintTo.visible = true;
+  updateCamera(); renderer.compile(scene, camera);
+  renderer.shadowMap.needsUpdate = true;
+  renderer.autoClear = false; renderer.clear();
+  renderer.render(scene, camera); gun.render(renderer, true);
+  for (const f of pooled) f.obj.visible = false;
+  tintFrom.visible = tintTo.visible = false;
+}
+
 function frame(t) {
-  const dt = Math.min(0.05, (t - last) / 1000); last = t;
+  const raw = t - last, dt = Math.min(0.05, raw / 1000); last = t;
+  if (ready && locked) adaptResolution(raw, t / 1000);
   if (ready && locked) { step(dt); director?.update(dt); }
   updateTints(t / 1000);
   hintEl.classList.toggle('on', locked && player.mode === 'platform');
   updateCamera();
   gun?.update(dt, moving && player.onGround && locked);
   if (ready) updatePieces(dt, performance.now());
-  for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.life -= dt; const k = Math.max(0, f.life / f.max); if (f.obj.material) f.obj.material.opacity = k;
-    if (f.life <= 0) { scene.remove(f.obj); f.obj.geometry?.dispose(); f.obj.material.dispose(); fx.splice(i, 1); } }
-  hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : '';
+  for (const pool of [tracerPool, sparkPool]) for (const f of pool) {
+    if (f.life <= 0) continue;
+    f.life -= dt; f.obj.material.opacity = Math.max(0, f.life / f.max);
+    if (f.life <= 0) f.obj.visible = false;
+  }
+  hudAcc += raw;
+  if (hudAcc > 120) { hudAcc = 0; hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : ''; }
+  renderer.shadowMap.needsUpdate = shadowDirty; shadowDirty = false;     // static shadows: redraw only when something moved
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
   gun?.render(renderer);

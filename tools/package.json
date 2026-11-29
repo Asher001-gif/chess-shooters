@@ -1,0 +1,3 @@
+{ "name": "chess-hunter-tools", "private": true, "type": "module",
+  "description": "Offline asset tools (not shipped with the game). Run: npm install && node optimize-pieces.mjs",
+  "dependencies": { "three": "0.160.0", "meshoptimizer": "^0.22.0" } }
