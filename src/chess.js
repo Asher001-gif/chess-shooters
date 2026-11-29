@@ -215,6 +215,7 @@ export class Chess {
   /** Play a legal move object from legalMoves(). Returns the new status(). */
   play(m) {
     this.make(m);
+    if (m.capture) m.capture.removed = true;
     this.moveLog.push(this.uci(m));
     this.history.push(this.key());
     return this.status();
@@ -226,7 +227,7 @@ export class Chess {
    */
   removePiece(name) {
     const p = this.pieces[name];
-    if (!p || p.removed || p.type === 'King') return false;
+    if (!p || p.removed || p.type === 'King' || this.board[p.sq] !== p) return false;
     this.board[p.sq] = null; p.removed = true;
     this.ep = null;
     this.history = [this.key()];      // a new position: repetition counting restarts

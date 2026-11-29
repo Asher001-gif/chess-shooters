@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
 import { Gun, MAG } from './gun.js';
+import { Chess, sqName } from './chess.js';
+import { chooseMove, LEVELS } from './bot.js';
+import { Director } from './director.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -122,7 +125,7 @@ function setupPieces(obj, color) {
     chess.add(m);
     pieceMeshes.push(m);
     pieces[m.name] = { name: m.name, type, color, square: null, mesh: m, hp: HP[type], maxHp: HP[type], removed: false, dying: 0, flash: 0, lastHit: -1e9, repairT: 0,
-      baseScale: m.scale.clone(), radius: Math.max(size.x, size.z) / 2 * S * 0.9 };
+      baseScale: m.scale.clone(), baseRot: m.rotation.clone(), doomed: false, radius: Math.max(size.x, size.z) / 2 * S * 0.9 };
   });
 }
 
@@ -163,7 +166,7 @@ overlay.addEventListener('click', () => { if (ready) renderer.domElement.request
 document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === renderer.domElement;
   overlay.style.display = locked ? 'none' : 'flex';
-  if (locked && !drawn && gun) { drawn = true; gun.draw(); }
+  if (locked && !drawn && gun) { drawn = true; gun.draw(); startGame(); }
   if (!locked) msg.textContent = 'Paused — click to continue';
 });
 addEventListener('mousemove', (e) => {
@@ -206,7 +209,7 @@ function doShot() {
   sfx('shot');
   player.pitch = Math.min(1.5, player.pitch + 0.012);          // small recoil
   ray.setFromCamera(new THREE.Vector2(0, 0), camera);
-  const hit = ray.intersectObjects(pieceMeshes.filter((m) => !pieces[m.name].removed), false)[0];
+  const hit = ray.intersectObjects(pieceMeshes.filter((m) => !pieces[m.name].removed && !pieces[m.name].doomed), false)[0];
   const end = hit ? hit.point.clone() : ray.ray.at(80, new THREE.Vector3());
   lastHit = hit ? `hit ${hit.object.name} on ${pieces[hit.object.name].square}` : 'miss';
   if (hit) onPieceHit(hit.object.name, hit);
@@ -276,6 +279,88 @@ function updatePieces(dt, now) {
   }
 }
 
+// ---------- chess brain + bots (step 4b) ----------
+let brain = null, director = null, moveAnim = null;
+const bannerEl = document.getElementById('banner');
+const tintMat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+const tintFrom = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xffc23a));
+const tintTo = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xff3a2a));
+for (const t of [tintFrom, tintTo]) { t.rotation.x = -Math.PI / 2; t.visible = false; t.renderOrder = 2; scene.add(t); }
+const sqWorld = (i) => squareToWorld(i & 7, (i >> 3) + 1);
+function updateTints(sec) {
+  const a = 0.3 + 0.25 * Math.sin(sec * 10);
+  tintFrom.material.opacity = a * 0.7; tintTo.material.opacity = a;
+}
+
+function killVisual(c) { if (c && !c.removed) { c.removed = true; c.dying = 0; c.square = null; } }   // bot capture: no score, no event
+
+function promote(p) {
+  const q = Object.values(pieces).find((x) => x.color === p.color && x.name.startsWith('Queen_'));
+  if (!q) return;
+  p.type = 'Queen'; p.hp = p.maxHp = HP.Queen;
+  p.mesh.geometry = q.mesh.geometry; p.mesh.rotation.copy(q.baseRot);
+  p.baseScale.copy(q.baseScale); p.mesh.scale.copy(q.baseScale); p.radius = q.radius;
+}
+
+const hooks = {
+  warn(mv) {
+    const a = sqWorld(mv.from), b = sqWorld(mv.to);
+    tintFrom.position.set(a.x, 0.04, a.z); tintTo.position.set(b.x, 0.04, b.z);
+    tintFrom.visible = tintTo.visible = true;
+  },
+  unwarn() { tintFrom.visible = tintTo.visible = false; },
+  moveStart(mv) {
+    const entry = (name, from, to) => {
+      const p = pieces[name], a = sqWorld(from), b = sqWorld(to);
+      p.square = sqName(to);
+      return { p, from: p.mesh.position.clone(), delta: new THREE.Vector3((b.x - a.x) / S, 0, (b.z - a.z) / S) };
+    };
+    moveAnim = [entry(mv.piece.name, mv.from, mv.to)];
+    if (mv.castle) moveAnim.push(entry(mv.castle.rook.name, mv.castle.rf, mv.castle.rt));
+    if (mv.capture) { const c = pieces[mv.capture.name]; if (c) c.doomed = true; }
+  },
+  animate(mv, k) {
+    if (!moveAnim) return;
+    const knight = mv.piece.type === 'Knight';
+    for (const e of moveAnim) {
+      if (e.p.removed) continue;                       // shot while moving: its death animation takes over
+      if (knight && e === moveAnim[0]) {                 // knights vanish and reappear
+        const gone = k < 0.4, s = gone ? 1 - k / 0.4 : (k - 0.4) / 0.6;
+        e.p.mesh.position.copy(e.from); if (!gone) e.p.mesh.position.add(e.delta);
+        e.p.mesh.scale.copy(e.p.baseScale).multiplyScalar(Math.max(0.001, s));
+      } else {
+        const t = k * k * (3 - 2 * k);                   // ease in/out
+        e.p.mesh.position.copy(e.from).addScaledVector(e.delta, t);
+      }
+    }
+  },
+  moveEnd(mv) {
+    for (const e of moveAnim || []) {
+      e.p.mesh.position.copy(e.from).add(e.delta);
+      if (!e.p.removed) e.p.mesh.scale.copy(e.p.baseScale);
+    }
+    moveAnim = null;
+    if (mv.capture) killVisual(pieces[mv.capture.name]);
+    if (mv.promotion) promote(pieces[mv.piece.name]);
+  },
+  gameOver(st) {
+    bannerEl.textContent = st.result === 'checkmate' ? `CHECKMATE — ${st.winner} wins` : st.result === 'stalemate' ? 'STALEMATE — draw' : `DRAW — ${st.reason}`;
+    bannerEl.classList.add('on');
+  },
+};
+
+function startGame() {
+  if (brain) return;
+  brain = new Chess(Object.values(pieces).filter((p) => p.square).map((p) => ({ name: p.name, type: p.type, color: p.color, square: p.square })));
+  if (!brain.king.White || !brain.king.Black) { console.error('Chess brain: a king is missing, bots disabled'); brain = null; return; }
+  if (brain.key().slice(0, 64) !== Chess.standard().key().slice(0, 64)) console.warn('Chess brain: pieces are not on the standard start squares:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
+  director = new Director({ brain, choose: (b) => chooseMove(b, LEVELS.normal), hooks });
+  director.start();
+}
+
+// the player shot a piece off the board: the brain forgets it and the bots re-think
+events.addEventListener('pieceRemoved', (e) => { if (brain && brain.removePiece(e.detail.name)) director.notifyRemoval(); });
+
 function step(dt) {
   const f = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const r = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
@@ -318,13 +403,14 @@ function updateCamera() {
 let ready = false, last = performance.now();
 function frame(t) {
   const dt = Math.min(0.05, (t - last) / 1000); last = t;
-  if (ready && locked) step(dt);
+  if (ready && locked) { step(dt); director?.update(dt); }
+  updateTints(t / 1000);
   updateCamera();
   gun?.update(dt, moving && player.onGround && locked);
   if (ready) updatePieces(dt, performance.now());
   for (let i = fx.length - 1; i >= 0; i--) { const f = fx[i]; f.life -= dt; const k = Math.max(0, f.life / f.max); if (f.obj.material) f.obj.material.opacity = k;
     if (f.life <= 0) { scene.remove(f.obj); f.obj.geometry?.dispose(); f.obj.material.dispose(); fx.splice(i, 1); } }
-  hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload` : '';
+  hud.textContent = ready ? `square ${worldToSquare(player.pos) ?? '—'}   ammo ${gun ? gun.ammo : 0}/${MAG + 1}${gun?.busy ? ' (busy)' : ''}   ${lastHit}   [R] reload${director ? `   ${brain.turn} · ${director.phase}` : ''}` : '';
   renderer.autoClear = false; renderer.clear();
   renderer.render(scene, camera);
   gun?.render(renderer);
@@ -332,5 +418,5 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = 'Click to play'; bar.parentElement.style.display = 'none'; })
   .catch((e) => { msg.textContent = 'Failed to load assets: ' + e.message; console.error(e); });

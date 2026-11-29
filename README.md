@@ -14,5 +14,5 @@
 - [x] Step 3: SHADOW AV splash + loading screen; piece HP by rank, damage, weak-point crits, red flash, removal event, slow repair, king immune, friendly-fire score
 - [ ] Step 4: chess brain + clocks, animated bot moves
   - [x] 4a: rules engine `src/chess.js` (legal moves, check/mate/stalemate/draws, castling, en passant, auto-queen, `removePiece(name)` for shot pieces) + bot `src/bot.js` (easy/normal/hard); `node tests/chess.test.mjs` (perft-verified)
-  - [ ] 4b: wire bots into the scene: animated slides / knight teleport, listen to `pieceRemoved`
+  - [x] 4b: bots play on the board (`src/director.js` turn loop: think → warning tint → move → resolve); sliders glide, knights vanish/reappear, castling, promotion to queen, bot captures, shot pieces make the bots re-think; checkmate/stalemate/draw banner; `node tests/director.test.mjs`
   - [ ] 4c: 10-minute clocks + game over (checkmate / stalemate / flag fall)
