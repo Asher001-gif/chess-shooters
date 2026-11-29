@@ -170,7 +170,7 @@ function setupPieces(obj, color) {
     chess.add(m);
     pieceMeshes.push(m);
     pieces[m.name] = { name: m.name, type, color, square: null, mesh: m, hp: HP[type], maxHp: HP[type], removed: false, dying: 0, flash: 0, lastHit: -1e9, repairT: 0,
-      baseScale: m.scale.clone(), baseRot: m.rotation.clone(), doomed: false, radius: Math.max(size.x, size.z) / 2 * S * 0.9 };
+      baseScale: m.scale.clone(), baseRot: m.rotation.clone(), doomed: false, radius: Math.max(size.x * m.scale.x, size.y * m.scale.y) / 2 * S * 0.95, height: m.geometry.boundingBox.max.z * m.scale.z * S };
   });
 }
 
@@ -334,7 +334,7 @@ function onPieceHit(name, hit) {
   const p = pieces[name];
   if (p.type === 'King') { showTarget(p, `${pretty(p)} — can't be shot`); p.flash = 0.25; return; }
   const local = p.mesh.worldToLocal(hit.point.clone());                 // piece-local units; origin = base centre
-  const crit = local.y > p.mesh.geometry.boundingBox.max.y * CRIT_FROM;
+  const crit = local.z > p.mesh.geometry.boundingBox.max.z * CRIT_FROM;   // geometry is Z-up
   damagePiece(p, DAMAGE * (crit ? CRIT_MULT : 1));
 }
 
@@ -415,7 +415,7 @@ function promote(p) {
   if (!q) return;
   p.type = 'Queen'; p.hp = p.maxHp = HP.Queen;
   p.mesh.geometry = q.mesh.geometry; p.mesh.rotation.copy(q.baseRot);
-  p.baseScale.copy(q.baseScale); p.mesh.scale.copy(q.baseScale); p.radius = q.radius; shadowDirty = true;
+  p.baseScale.copy(q.baseScale); p.mesh.scale.copy(q.baseScale); p.radius = q.radius; p.height = q.height; shadowDirty = true;
 }
 
 const hooks = {
@@ -548,11 +548,11 @@ function step(dt) {
   for (const p of pieceList) {
     if (p.removed || !p.mesh.visible) continue;
     p.mesh.getWorldPosition(wp);
-    const topY = p.mesh.geometry.boundingBox.max.y * S;
-    if (player.pos.y > topY) continue;
+    if (player.pos.y > p.height) continue;                    // only above a piece's top (a pawn is ~3.5 m: a jump never clears it)
     const ox = player.pos.x - wp.x, oz = player.pos.z - wp.z, d = Math.hypot(ox, oz), min = p.radius + RADIUS;
     if (d < min) { const k = (min - d) / (d || 1); player.pos.x += (d ? ox : 1) * k; player.pos.z += (d ? oz : 0) * k; }
   }
+  if (player.mode === 'board') { player.pos.x = Math.max(-LIMIT, Math.min(LIMIT, player.pos.x)); player.pos.z = Math.max(-LIMIT, Math.min(LIMIT, player.pos.z)); }   // pushed out of a piece into the wall: the wall wins
 
 }
 
@@ -628,7 +628,7 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { step, damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
     const chip = (t) => `<span>${t}</span>`;
     document.getElementById('controls').innerHTML = prefersTouch
       ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP')].join('')
