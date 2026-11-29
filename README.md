@@ -28,7 +28,8 @@
 
 - [x] Random mission events (`src/events.js`, logic tested by `node tests/events.test.mjs`). First one after ~9-14 s on the board, then every ~12-22 s, alternating, never overlapping:
   - **Sniper**: a drone high above scans the board with a red dot. If the dot finds you, a blinking **YOU ARE TARGETED — HIDE** warning shows at the bottom and 2-3 s later it shoots. Stand behind a piece (it blocks the line from the drone; the warning turns green) and you survive; stay in the open and the mission fails.
-  - **Inspector**: a dim circle of light fades in (1.8 s telegraph), then sweeps the board (sometimes heading straight for you). Inside the bright circle = mission failed.
+  - **Inspector**: an AW101 helicopter flies in and hovers ~21 m up; a cone of light leaves its belly onto a circle on the board (dim 1.8 s telegraph, then bright). The helicopter carries the light around the board (sometimes heading straight for you) and turns/tilts the way it moves. Inside the bright circle = mission failed. It flies up and away when the sweep ends.
+  - **Helicopter** (`src/heli.js`, `assets/heli/`, made by `python3 tools/convert-heli.py AW101.obj AW101.png`): 5k triangles, 3 draw calls, 1024px texture (~330 KB total). Main rotor 9 rad/s, tail rotor 22 rad/s (`HELI` in `src/heli.js`); angles are computed from time, so the spin is smooth and cheap at any frame rate. If the model fails to load, the light still works without it.
   - **Retry screen**: shown on mission failed (sniper, inspector, crushed by a piece) and when the bots' game ends (checkmate / draw / flag). RETRY button or Enter reloads straight into the menu (the studio splash is skipped).
   - Tuning lives in `EV` at the top of `src/events.js`.
 

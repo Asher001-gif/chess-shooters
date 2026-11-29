@@ -9,6 +9,7 @@ import { TouchControls, prefersTouch } from './touch.js';
 import { HP, DAMAGE, CRIT_MULT, REFILL, PLAYER, AMMO_MAX } from './balance.js';
 import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
 import { RandomEvents, EV } from './events.js';
+import { loadHeli } from './heli.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -184,6 +185,7 @@ async function loadAll() {
     load('assets/chess/Chess_Board_Collection.fbx').then(tick('board')),
     loadPieceData().then((d) => { stepDone('black'); stepDone('white'); progress.pieces = 2; return d; }),
     gunObj.load('assets/Glock17/Glock17.fbx', onProg('gun')).then(tick('gun')),
+    loadHeli().then((h) => { heli = h; addVisual(h.object); }).catch((e) => console.warn('Helicopter failed to load, the light stays without one:', e)),
   ]);
   setupBoard(board); setupPieces(buildPieceSet(pdata, 'Black'), 'Black'); setupPieces(buildPieceSet(pdata, 'White'), 'White');
   pieceList = Object.values(pieces);
@@ -196,7 +198,7 @@ async function loadAll() {
   console.log('Pieces:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
 }
 
-let gun = null;
+let gun = null, heli = null;
 
 // ---------- player ----------
 const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform', hp: PLAYER.hp, dead: false, hurtAt: -1e9, invulnUntil: 0 };   // 'platform' -> falling -> 'board'
@@ -586,7 +588,7 @@ for (const m of [ringA, dotA]) { m.rotation.x = -Math.PI / 2; reticle.add(m); }
 addVisual(reticle);
 const lightGrp = new THREE.Group();
 const lightDisc = new THREE.Mesh(new THREE.CircleGeometry(1, 56), glow(0xfff0b0, 0.4)), lightRim = new THREE.Mesh(new THREE.RingGeometry(0.93, 1, 56), glow(0xffffff, 0.9));
-const lightCone = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 1, 1, 40, 1, true), glow(0xfff0b0, 0.08));
+const lightCone = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 1, 1, 40, 1, true), glow(0xfff0b0, 0.08));
 for (const m of [lightDisc, lightRim]) { m.rotation.x = -Math.PI / 2; m.renderOrder = 3; m.material.polygonOffset = true; m.material.polygonOffsetFactor = -4; m.material.polygonOffsetUnits = -4; }
 lightDisc.position.y = lightRim.position.y = 0.07;
 lightGrp.add(lightDisc, lightRim, lightCone);
@@ -626,7 +628,10 @@ function eventsTick(dt) {
   missionEvents.update(dt, evCtx);
   drawEvents(performance.now() / 1000);
 }
+let heliYaw = 0, lastDraw = 0;
+const HELI_Y = 21;        // hover height of the helicopter (metres above the board)
 function drawEvents(sec) {
+  const dtDraw = Math.min(0.1, Math.max(0, sec - lastDraw)); lastDraw = sec;
   const e = missionEvents, st = e.state, sn = st === 'sniper-search' || st === 'sniper-lock', ins = st.startsWith('inspector');
   drone.visible = laser.visible = reticle.visible = sn;
   if (sn) {
@@ -641,10 +646,22 @@ function drawEvents(sec) {
     else if (alertKey && !alertKey.startsWith('|')) showAlert('');
   }
   lightGrp.visible = ins && e.light.on > 0.01;
+  if (heli) heli.object.visible = ins;
   if (lightGrp.visible) {
     const on = e.light.on, flash = st === 'inspector-sweep' ? 0.75 + 0.25 * Math.sin(sec * 14) : 1, r = e.light.r;
     lightGrp.position.set(e.light.x, 0, e.light.z);
-    lightDisc.scale.set(r, r, 1); lightRim.scale.set(r, r, 1); lightCone.scale.set(r, 40, r); lightCone.position.y = 20;
+    lightDisc.scale.set(r, r, 1); lightRim.scale.set(r, r, 1);
+    let apex = 40;
+    if (heli) {                                         // the helicopter is the source: it hovers over the circle and the cone leaves its belly
+      const dx = e.light.tx - e.light.x, dz = e.light.tz - e.light.z, moving = Math.hypot(dx, dz) > 0.5;
+      if (st === 'inspector-telegraph' && e.t < 0.1) heliYaw = Math.atan2(dx, dz);     // spawns already facing its way
+      if (moving) { let d = Math.atan2(dx, dz) - heliYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); heliYaw += d * Math.min(1, dtDraw * 2.5); }
+      const rise = st === 'inspector-telegraph' ? 1 - Math.min(1, e.t / EV.inspector.telegraph) : st === 'inspector-end' ? Math.min(1, e.t / EV.inspector.fade) : 0;   // flies in from above, leaves upward
+      const y = HELI_Y + rise * rise * 16 + Math.sin(sec * 1.7) * 0.12;
+      heli.object.position.set(e.light.x, y, e.light.z); heli.object.rotation.set(moving ? 0.1 : 0.03, heliYaw, Math.sin(sec * 1.3) * 0.02, 'YXZ');
+      heli.spin(sec); apex = y - heli.belly;
+    }
+    lightCone.scale.set(r, apex, r); lightCone.position.y = apex / 2;
     lightDisc.material.opacity = 0.42 * on * flash; lightRim.material.opacity = 0.95 * on; lightCone.material.opacity = 0.09 * on * flash;
   }
   if (!sn && !ins) showAlert('');
