@@ -76,7 +76,7 @@ export class Boss {
 
   // ---------- game flow ----------
   /** The game has started (you are on the flying platform). */
-  start() { if (this.on) return; this.on = true; this.say([ID.DROP_IN], { prio: 1 }); }
+  start() { if (this.on) return; this.on = true; this.hooks.open?.(); this.say([ID.DROP_IN], { prio: 1 }); }
   /** You touched down on the board (the first time: orders start; after falling off and respawning: a warning). */
   landed() {
     if (!this.on) return;
@@ -226,10 +226,11 @@ export class Boss {
   failed() { if (this.on) { this.order = null; this.hooks.order?.(null); this.say([ID.WE_LOST], { prio: 2 }); } }
   /** The bots finished their game. */
   gameOver(st) {
-    if (!this.on) return;
+    if (!this.on) { this.hooks.close?.(); return; }
     this.order = null; this.hooks.order?.(null);
     const id = st.result === 'timeout' ? ID.TIMES_UP : st.winner === 'White' ? ID.MISSION_COMPLETE : st.winner === 'Black' ? ID.WE_LOST : ID.CANT_TELL_WINNING;
     this.say([id], { prio: 2 });
+    this._later(sayTime([id]) + 1.5, () => this.hooks.close?.());       // the static stays until his last line is done
   }
 
   // ---------- background chatter ----------
