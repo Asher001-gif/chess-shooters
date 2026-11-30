@@ -12,8 +12,6 @@ export function createBoss({ scene, markerPos, giveAmmo, squareOf }) {
       clip: (c) => { voice.play(c.id); view.clip(c); },
       cancel: () => { voice.stop(); view.cancel(); },
       end: () => view.end(),
-      open: () => voice.open(),
-      close: () => voice.close(),
       order: (o) => view.setOrder(o),
       giveAmmo: (n, o) => { giveAmmo?.(n); view.flash(`ORDER DONE · +${n} AMMO`, 'done'); },
       status: (s) => view.status(s, s.order?.kind === 'piece' ? squareOf?.(s.order.target) : null),

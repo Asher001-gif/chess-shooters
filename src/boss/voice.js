@@ -3,7 +3,8 @@
 // nothing plays and the captions still run, so the boss never "goes silent" in text.
 //
 // "Always connected" radio:
-//  * a quiet radio-static bed runs the whole mission (open()/close()), so the channel never goes dead between words;
+//  * a quiet radio-static bed runs ALL the time from the first click (never fades in or out), so the line is never dead between words and
+//    the noise never "arrives" unexpectedly. While a clip plays the bed ducks, because the clip carries its own static: the level stays the same;
 //  * every clip has a radio key-up click + ~0.2 s of static before the voice and a key-down click + static after it, which opened and closed
 //    the radio around each piece of a sentence ("Kill that ... pawn"). Each clip is trimmed to the voice itself (trim.js) and chained straight onto the previous one on the audio
 //    clock, and the bed carries the static in between, so it sounds like one open line;
@@ -12,13 +13,13 @@ import { lineUrl, LINES } from './lines.js';
 import { trimVoice } from './trim.js';
 
 const KEEPALIVE_GAIN = 0.002;      // about -54 dBFS: inaudible, but real signal so nothing gates it as silence
-const BED_RMS = 0.022;             // about -33 dBFS: the same level as the static baked into the clips, so the line sounds even
+const BED_RMS = 0.02;              // about -34 dBFS: low, and the same level as the static baked into the clips, so the line sounds even
 
 export class BossVoice {
   constructor({ volume = 0.9 } = {}) {
     this.volume = volume; this.muted = false; this.ctx = null; this.master = null;
     this.raw = new Map(); this.buf = new Map(); this.live = new Set();
-    this.tail = 0; this.bed = null; this.isOpen = false;
+    this.tail = 0; this.bed = null;
   }
   /** Start downloading all clips (small: ~1 MB). Safe to call before the AudioContext exists. */
   prefetch() {
@@ -51,7 +52,7 @@ export class BossVoice {
     document.addEventListener('visibilitychange', wake);
     this.ctx.onstatechange = wake;
   }
-  /** Radio static: band-limited noise (roughly 300 Hz - 3 kHz), looped seamlessly, normalised to BED_RMS. Silent until open(). */
+  /** Radio static: band-limited noise (roughly 300 Hz - 3 kHz), looped seamlessly, normalised to BED_RMS. Plays constantly from the first click. */
   _bed() {
     const ctx = this.ctx;
     try {
@@ -64,14 +65,9 @@ export class BossVoice {
       const k = BED_RMS / Math.sqrt(s / n || 1); for (let i = 0; i < n; i++) d[i] *= k;
       const src = ctx.createBufferSource(); this.bed = ctx.createGain(); this.bed.gain.value = 0;
       src.buffer = buf; src.loop = true; src.connect(this.bed); this.bed.connect(this.master); src.start();
-      if (this.isOpen) this.open();
+      this.bed.gain.setTargetAtTime(1, ctx.currentTime, 0.1);       // on from the start, constant from then on
     } catch { /* no static bed: the clips still play */ }
   }
-  /** The line to the boss is open (mission running): static on. */
-  open() { this.isOpen = true; if (this.bed) this.bed.gain.setTargetAtTime(1, this.ctx.currentTime, 0.2); }
-  /** Mission over: static fades out. */
-  close() { this.isOpen = false; if (this.bed) this.bed.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3); }
-
   _store(id, b) {
     if (!b) return;
     const t = trimVoice(b.getChannelData(0), b.sampleRate); this.buf.set(id, { b, off: t.off, len: t.len });
@@ -95,6 +91,11 @@ export class BossVoice {
     g.gain.setValueAtTime(1, t0 + e.len - fo); g.gain.linearRampToValueAtTime(0, t0 + e.len);
     src.start(t0, e.off, e.len);
     this.tail = t0 + e.len;
+    if (this.bed) {                                                     // the clip brings its own static: duck the bed under it, bring it back after the last clip
+      const bg = this.bed.gain, now = this.ctx.currentTime;
+      bg.cancelScheduledValues(now); bg.setValueAtTime(bg.value, now);
+      bg.setTargetAtTime(0, t0, 0.02); bg.setTargetAtTime(1, this.tail, 0.05);
+    }
     const h = { src, g }; this.live.add(h);
     src.onended = () => this.live.delete(h);
     return true;
@@ -105,5 +106,6 @@ export class BossVoice {
     const t = this.ctx.currentTime;
     for (const { src, g } of this.live) { try { g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.setTargetAtTime(0, t, 0.01); src.stop(t + 0.06); } catch { /* already ended */ } }
     this.live.clear(); this.tail = 0;
+    if (this.bed) { const bg = this.bed.gain; bg.cancelScheduledValues(t); bg.setValueAtTime(bg.value, t); bg.setTargetAtTime(1, t, 0.05); }
   }
 }
