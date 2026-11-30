@@ -658,7 +658,7 @@ alertEl.innerHTML = '<b></b><span></span>';
 const alertTitle = alertEl.firstChild, alertSub = alertEl.lastChild;
 function showAlert(text, cls, title = 'DANGER') {        // red box at the top centre: title + what is going on
   const key = text + '|' + cls + '|' + title; if (key === alertKey) return; alertKey = key;
-  alertTitle.textContent = text ? '⚠ ' + title + ' ⚠' : ''; alertSub.textContent = text; alertEl.className = text ? 'on ' + (cls || '') : '';
+  alertTitle.textContent = text ? title : ''; alertSub.textContent = text; alertEl.className = text ? 'on ' + (cls || '') : '';
 }
 
 const missionEvents = new RandomEvents({ hooks: {
@@ -698,8 +698,8 @@ function drawEvents(sec) {
       aimBeam(rifleMuzzle, tmpB, lock ? 1.1 : 0.5);
     } else aimBeam(drone.position, tmpB, lock ? 1.1 : 0.5);
     laser.material.opacity = lock ? 0.35 + 0.5 * Math.min(1, e.t / 2) : 0.25;
-    if (lock) { if (hiddenNow) showAlert('HIDDEN — STAY BEHIND COVER', 'safe', 'SAFE'); else showAlert('THE SNIPER HAS YOU IN HIS SCOPE — HIDE BEHIND A PIECE', ''); }
-    else showAlert('THE SNIPER IS TRYING TO FIND YOU — STAY OUT OF THE RED DOT', '');
+    if (lock) { if (hiddenNow) showAlert('You are hidden — stay behind cover', 'safe', 'SAFE'); else showAlert('The sniper has you in his scope — hide behind a piece', ''); }
+    else showAlert('The sniper is trying to find you — stay out of the red dot', '');
   }
   lightGrp.visible = ins && e.light.on > 0.01;
   if (heli) heli.object.visible = ins;
@@ -720,7 +720,7 @@ function drawEvents(sec) {
     lightCone.scale.set(r, apex, r); lightCone.position.y = apex / 2;
     lightDisc.material.opacity = 0.42 * on * flash; lightRim.material.opacity = 0.95 * on; lightCone.material.opacity = 0.09 * on * flash;
   }
-  if (st === 'inspector-telegraph' || st === 'inspector-sweep') showAlert('THE HELICOPTER IS TRYING TO FIND YOU — AVOID THE SPOTLIGHT', '');
+  if (st === 'inspector-telegraph' || st === 'inspector-sweep') showAlert('The helicopter is trying to find you — avoid the spotlight', '');
   else if (!sn) showAlert('');
   if (st !== 'sniper-lock') hiddenNow = false;
 }
