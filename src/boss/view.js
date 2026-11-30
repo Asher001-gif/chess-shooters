@@ -5,17 +5,12 @@ import * as THREE from 'three';
 const CSS = `
 #boss{--bb:34px;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + var(--bb));transform:translateX(-50%);z-index:4;pointer-events:none;width:min(64vw,580px);opacity:0;transition:opacity .35s;text-shadow:0 1px 3px #000}
 #boss.on{opacity:1}
-#boss .bx{display:flex;align-items:flex-start;gap:10px;padding:8px 14px 9px;border-radius:8px;background:rgba(8,10,14,.74);border:1px solid rgba(241,213,138,.45);border-left:4px solid #f1d58a;box-shadow:0 4px 18px rgba(0,0,0,.45)}
-#boss .tag{flex:none;font-size:10px;font-weight:800;letter-spacing:.28em;color:#f1d58a;padding-top:4px;display:flex;flex-direction:column;align-items:center;gap:4px}
-#boss .eq{display:flex;gap:2px;align-items:flex-end;height:11px}
-#boss .eq i{display:block;width:3px;height:3px;background:#f1d58a;border-radius:1px}
-#boss.talk .eq i{animation:bq .45s ease-in-out infinite alternate}
-#boss.talk .eq i:nth-child(2){animation-delay:.12s}#boss.talk .eq i:nth-child(3){animation-delay:.25s}
-@keyframes bq{from{height:3px}to{height:11px}}
-#boss .tx{font-size:clamp(14px,2.5vmin,19px);line-height:1.3;letter-spacing:.02em;min-height:1.3em;color:#f6f1e2}
-#boss .tx.cur::after{content:"\\258C";margin-left:2px;color:#f1d58a;animation:bk .5s steps(2,start) infinite}
+#boss .bx{display:block;padding:7px 16px 8px;border-radius:8px;background:rgba(8,10,14,.74);border:1px solid rgba(74,163,255,.45);border-left:4px solid #4aa3ff;box-shadow:0 4px 18px rgba(0,0,0,.45);text-align:left}
+#boss .tag{font-weight:800;color:#4aa3ff;font-size:clamp(14px,2.5vmin,19px);letter-spacing:.02em;margin-right:.4em;text-shadow:0 0 8px rgba(74,163,255,.45),0 1px 3px #000}
+#boss .tx{font-size:clamp(14px,2.5vmin,19px);line-height:1.3;letter-spacing:.02em;color:#fff}
+#boss .tx.cur::after{content:"\\258C";margin-left:2px;color:#4aa3ff;animation:bk .5s steps(2,start) infinite}
 @keyframes bk{50%{opacity:0}}
-#boss.mute .tag::after{content:"MUTED (M)";font-size:8px;letter-spacing:.1em;color:#ff9a8a}
+#boss.mute .tag::after{content:" (muted · M)";font-size:.6em;font-weight:500;color:#ff9a8a;text-shadow:none}
 #boss-order{--bb:34px;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + var(--bb) + var(--bh,0px) + 6px);transform:translateX(-50%);z-index:4;pointer-events:none;opacity:0;transition:opacity .3s;font-size:12px;letter-spacing:.12em;padding:3px 12px;border-radius:999px;background:rgba(120,30,24,.72);border:1px solid #ff8a78;white-space:nowrap;text-shadow:0 1px 2px #000;font-variant-numeric:tabular-nums}
 #boss-order.on{opacity:1}
 #boss-order.done{background:rgba(20,110,50,.82);border-color:#7fe0a0}
@@ -38,7 +33,7 @@ export class BossView {
   constructor({ scene, markerPos }) {
     const st = document.createElement('style'); st.textContent = CSS; document.head.appendChild(st);
     this.box = document.createElement('div'); this.box.id = 'boss';
-    this.box.innerHTML = '<div class="bx"><div class="tag">BOSS<div class="eq"><i></i><i></i><i></i></div></div><div class="tx"></div></div>';
+    this.box.innerHTML = '<div class="bx"><span class="tag">Commander:</span><span class="tx"></span></div>';
     this.tx = this.box.querySelector('.tx');
     this.chip = document.createElement('div'); this.chip.id = 'boss-order';
     document.body.append(this.box, this.chip);
