@@ -1,6 +1,6 @@
 // On-screen controls for phones / tablets (Pointer Events, so multi-touch just works).
 //
-//   left half of the screen  -> floating joystick (appears under your thumb)
+//   left side of the screen  -> joystick, FIXED in its corner (put your thumb on it; touches elsewhere on the left are ignored)
 //   right half of the screen -> drag to look
 //   buttons                  -> FIRE (right + left), JUMP, RELOAD, PAUSE
 //
@@ -9,6 +9,7 @@
 export const prefersTouch = matchMedia('(pointer: coarse)').matches;
 
 const DEADZONE = 0.12;
+const GRAB = 1.5;          // the joystick takes touches this many radii around its centre (forgiving, but it never moves)
 const $ = (id) => document.getElementById(id);
 
 export class TouchControls {
@@ -63,14 +64,13 @@ export class TouchControls {
   _down(e) {
     e.preventDefault();
     try { this.zone.setPointerCapture(e.pointerId); } catch { /* ignore */ }
-    if (e.clientX < innerWidth * 0.5 && this.joyId === null) {
+    if (e.clientX < innerWidth * 0.5) {
+      if (this.joyId !== null) return;
+      const r = this.joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (Math.hypot(e.clientX - cx, e.clientY - cy) > (r.width / 2) * GRAB) return;     // not on the joystick: ignore
       this.joyId = e.pointerId;
-      const w = this.joy.offsetWidth, hgt = this.joy.offsetHeight;
-      this.travel = w * 0.36;
-      this.origin.x = Math.max(w / 2 + 10, Math.min(innerWidth * 0.5 - w / 2, e.clientX));
-      this.origin.y = Math.max(hgt / 2 + 10, Math.min(innerHeight - hgt / 2 - 10, e.clientY));
-      this.joy.style.left = this.origin.x + 'px';
-      this.joy.style.bottom = (innerHeight - this.origin.y) + 'px';
+      this.travel = r.width * 0.36;
+      this.origin.x = cx; this.origin.y = cy;            // always the joystick's own centre
       this.joy.classList.add('on');
       this._stick(e);
     } else if (this.lookId === null) {
@@ -91,7 +91,6 @@ export class TouchControls {
     if (e.pointerId === this.joyId) {
       this.joyId = null; this.moveX = this.moveY = 0;
       this.joy.classList.remove('on');
-      this.joy.style.left = this.joy.style.bottom = '';          // back to the resting spot (CSS)
       this.knob.style.transform = '';
     } else if (e.pointerId === this.lookId) this.lookId = null;
   }
@@ -111,7 +110,7 @@ export class TouchControls {
   reset() {
     this.moveX = this.moveY = 0; this.jump = false; this.fire = false;
     this.joyId = this.lookId = null; this.firePtrs.clear();
-    this.joy.classList.remove('on'); this.joy.style.left = this.joy.style.bottom = ''; this.knob.style.transform = '';
+    this.joy.classList.remove('on'); this.knob.style.transform = '';
     for (const el of document.querySelectorAll('.tbtn.on')) el.classList.remove('on');
   }
 }

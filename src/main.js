@@ -654,13 +654,15 @@ function playerHidden() {            // is a piece between the sniper and you ri
   const dist = tmpB.length(); losRay.set(sniperPos, tmpB.divideScalar(dist)); losRay.far = dist - 0.3;
   return losRay.intersectObjects(pieceMeshes.filter((m) => m.visible && !pieces[m.name].removed), false).length > 0;
 }
-function showAlert(text, cls) {
-  const key = text + '|' + cls; if (key === alertKey) return; alertKey = key;
-  alertEl.textContent = text; alertEl.className = text ? 'on ' + (cls || '') : '';
+alertEl.innerHTML = '<b></b><span></span>';
+const alertTitle = alertEl.firstChild, alertSub = alertEl.lastChild;
+function showAlert(text, cls, title = 'DANGER') {        // red box at the top centre: title + what is going on
+  const key = text + '|' + cls + '|' + title; if (key === alertKey) return; alertKey = key;
+  alertTitle.textContent = text ? '⚠ ' + title + ' ⚠' : ''; alertSub.textContent = text; alertEl.className = text ? 'on ' + (cls || '') : '';
 }
 
 const missionEvents = new RandomEvents({ hooks: {
-  change(name) { boss.boss.event(name); if (name === 'inspector-telegraph') showAlert('INSPECTOR SWEEP — STAY OUT OF THE LIGHT', 'info'); else if (name === 'inspector-sweep' || name === 'idle') showAlert(''); },
+  change(name) { boss.boss.event(name); },          // the DANGER banner follows the state every frame (drawEvents)
   fail(kind) {
     boss.boss.failed();
     if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); muzzleFlash.position.copy(rifle ? rifleMuzzle : drone.position); muzzleFlash.visible = true; setTimeout(() => { muzzleFlash.visible = false; }, 160); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
@@ -696,8 +698,8 @@ function drawEvents(sec) {
       aimBeam(rifleMuzzle, tmpB, lock ? 1.1 : 0.5);
     } else aimBeam(drone.position, tmpB, lock ? 1.1 : 0.5);
     laser.material.opacity = lock ? 0.35 + 0.5 * Math.min(1, e.t / 2) : 0.25;
-    if (lock) showAlert(hiddenNow ? 'HIDDEN — STAY BEHIND COVER' : 'YOU ARE TARGETED — HIDE', hiddenNow ? 'safe' : '');
-    else if (alertKey && !alertKey.startsWith('|')) showAlert('');
+    if (lock) { if (hiddenNow) showAlert('HIDDEN — STAY BEHIND COVER', 'safe', 'SAFE'); else showAlert('THE SNIPER HAS YOU IN HIS SCOPE — HIDE BEHIND A PIECE', ''); }
+    else showAlert('THE SNIPER IS TRYING TO FIND YOU — STAY OUT OF THE RED DOT', '');
   }
   lightGrp.visible = ins && e.light.on > 0.01;
   if (heli) heli.object.visible = ins;
@@ -718,7 +720,8 @@ function drawEvents(sec) {
     lightCone.scale.set(r, apex, r); lightCone.position.y = apex / 2;
     lightDisc.material.opacity = 0.42 * on * flash; lightRim.material.opacity = 0.95 * on; lightCone.material.opacity = 0.09 * on * flash;
   }
-  if (!sn && !ins) showAlert('');
+  if (st === 'inspector-telegraph' || st === 'inspector-sweep') showAlert('THE HELICOPTER IS TRYING TO FIND YOU — AVOID THE SPOTLIGHT', '');
+  else if (!sn) showAlert('');
   if (st !== 'sniper-lock') hiddenNow = false;
 }
 

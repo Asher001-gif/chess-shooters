@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 
 const CSS = `
-#boss{--bt:100px;position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + var(--bt));transform:translateX(-50%);z-index:4;pointer-events:none;width:min(64vw,580px);opacity:0;transition:opacity .35s;text-shadow:0 1px 3px #000}
+#boss{--bb:34px;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + var(--bb));transform:translateX(-50%);z-index:4;pointer-events:none;width:min(64vw,580px);opacity:0;transition:opacity .35s;text-shadow:0 1px 3px #000}
 #boss.on{opacity:1}
 #boss .bx{display:flex;align-items:flex-start;gap:10px;padding:8px 14px 9px;border-radius:8px;background:rgba(8,10,14,.74);border:1px solid rgba(241,213,138,.45);border-left:4px solid #f1d58a;box-shadow:0 4px 18px rgba(0,0,0,.45)}
 #boss .tag{flex:none;font-size:10px;font-weight:800;letter-spacing:.28em;color:#f1d58a;padding-top:4px;display:flex;flex-direction:column;align-items:center;gap:4px}
@@ -16,11 +16,12 @@ const CSS = `
 #boss .tx.cur::after{content:"\\258C";margin-left:2px;color:#f1d58a;animation:bk .5s steps(2,start) infinite}
 @keyframes bk{50%{opacity:0}}
 #boss.mute .tag::after{content:"MUTED (M)";font-size:8px;letter-spacing:.1em;color:#ff9a8a}
-#boss-order{--bt:100px;position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + var(--bt));transform:translate(-50%,calc(var(--bh,56px) + 6px));z-index:4;pointer-events:none;opacity:0;transition:opacity .3s;font-size:12px;letter-spacing:.12em;padding:3px 12px;border-radius:999px;background:rgba(120,30,24,.72);border:1px solid #ff8a78;white-space:nowrap;text-shadow:0 1px 2px #000;font-variant-numeric:tabular-nums}
+#boss-order{--bb:34px;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + var(--bb) + var(--bh,0px) + 6px);transform:translateX(-50%);z-index:4;pointer-events:none;opacity:0;transition:opacity .3s;font-size:12px;letter-spacing:.12em;padding:3px 12px;border-radius:999px;background:rgba(120,30,24,.72);border:1px solid #ff8a78;white-space:nowrap;text-shadow:0 1px 2px #000;font-variant-numeric:tabular-nums}
 #boss-order.on{opacity:1}
 #boss-order.done{background:rgba(20,110,50,.82);border-color:#7fe0a0}
 #boss-order.shrug{background:rgba(120,90,10,.78);border-color:#f1d58a}
-@media (max-height:520px){#boss,#boss-order{--bt:6px}#boss .bx{padding:5px 10px 6px}#boss .tx{font-size:13px}#boss-order{font-size:10px;padding:2px 10px}}
+body.touch #boss{width:min(50vw,580px)}
+@media (max-height:520px){#boss,#boss-order{--bb:30px}#boss .bx{padding:5px 10px 6px}#boss .tx{font-size:13px}#boss-order{font-size:10px;padding:2px 10px}}
 `;
 
 const markerTex = (() => {
@@ -76,8 +77,7 @@ export class BossView {
     if (n !== this.drawn) { this.drawn = n; this.tx.textContent = this.full.slice(0, n); }
     if (!this.speaking && this.hold > 0 && (this.hold -= dt) <= 0) { this.box.classList.remove('on'); this.tx.classList.remove('cur'); }
     if (this.flashT > 0 && (this.flashT -= dt) <= 0) { this.flashT = 0; this.chip.classList.remove('on', 'done'); }
-    this.box.style.setProperty('--bh', this.box.offsetHeight + 'px');
-    this.chip.style.setProperty('--bh', this.box.offsetHeight + 'px');
+    this.chip.style.setProperty('--bh', (this.box.classList.contains('on') ? this.box.offsetHeight : 0) + 'px');   // the ORDER chip sits right above the caption box
     const show = this.target && this.markerPos(this.target, this.tmp);
     this.marker.visible = !!show;
     if (show) {

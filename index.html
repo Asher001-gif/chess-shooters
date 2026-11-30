@@ -112,7 +112,9 @@
   @media (orientation:portrait){body.touch.playing #rotate{display:block}}
 
   /* --- random events: warning + end screen --- */
-  #alert{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 54px);transform:translateX(-50%);z-index:4;pointer-events:none;opacity:0;white-space:nowrap;padding:8px 22px;border-radius:6px;font-weight:800;letter-spacing:.16em;font-size:clamp(14px,2.6vmin,24px);color:#fff;background:rgba(190,20,10,.82);border:2px solid #ff6a5a;text-shadow:0 1px 3px #000;transition:opacity .2s}
+  #alert{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 8px);transform:translateX(-50%);z-index:4;pointer-events:none;opacity:0;text-align:center;max-width:62vw;padding:6px 22px 7px;border-radius:6px;font-weight:800;letter-spacing:.16em;font-size:clamp(14px,2.6vmin,24px);color:#fff;background:rgba(190,20,10,.82);border:2px solid #ff6a5a;text-shadow:0 1px 3px #000;transition:opacity .2s}
+  #alert b{display:block;font-size:1.25em;letter-spacing:.34em;padding-left:.34em}
+  #alert span{display:block;font-size:.58em;letter-spacing:.1em;font-weight:700;line-height:1.35;margin-top:2px}
   #alert.on{opacity:1;animation:blink .45s steps(2,start) infinite}
   #alert.safe{background:rgba(20,110,50,.82);border-color:#7fe0a0;animation:none}
   #alert.info{background:rgba(120,90,10,.82);border-color:#f1d58a;animation:none}
