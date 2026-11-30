@@ -11,6 +11,7 @@ import { pathSquares, zoneActive, squareAt, containPlayer } from './zones.js';
 import { RandomEvents, EV } from './events.js';
 import { loadHeli } from './heli.js';
 import { loadAwm } from './awm.js';
+import { createBoss } from './boss/index.js';
 
 // ---------- constants ----------
 const SQ = 4;                       // one chess square = 4 metres in the world
@@ -202,6 +203,38 @@ async function loadAll() {
 
 let gun = null, heli = null, rifle = null;
 
+// ---------- the boss (src/boss/): gives orders, pays ammo, talks with captions; a separate system, main.js only feeds it events ----------
+const bossTmp = new THREE.Vector3();
+const boss = createBoss({
+  scene,
+  giveAmmo: (n) => gun?.refill(n),
+  squareOf: (name) => pieces[name]?.square ?? null,
+  markerPos(name, out) {                                  // a marker floats over the ordered piece
+    const p = pieces[name];
+    if (!p || p.removed || !p.mesh.visible) return false;
+    p.mesh.getWorldPosition(out); out.y += p.height + 1.6; return true;
+  },
+});
+const bossCtx = {
+  brain: null, active: false, ammo: 0, hp: PLAYER.hp, maxHp: PLAYER.hp, moving: false, edge: false,
+  alive: (name) => { const p = pieces[name]; return !!p && !p.removed && !p.doomed; },
+  dist: (name) => { const p = pieces[name]; if (!p) return null; p.mesh.getWorldPosition(bossTmp); return Math.hypot(bossTmp.x - player.pos.x, bossTmp.z - player.pos.z); },
+};
+let bossAimAcc = 0;
+const whiteMeshes = () => pieceMeshes.filter((m) => pieces[m.name].color === PLAYER_SIDE && !pieces[m.name].removed && m.visible);
+function bossTick(dt, sec) {
+  bossCtx.brain = brain; bossCtx.hp = player.hp; bossCtx.ammo = gun ? gun.ammo : 0; bossCtx.moving = moving;
+  bossCtx.active = player.mode === 'board' && !player.dead && !!director && !director.status?.over && !ended;
+  bossCtx.edge = Math.max(Math.abs(player.pos.x), Math.abs(player.pos.z)) > LIMIT - 3;
+  bossAimAcc += dt;
+  if (bossCtx.active && bossAimAcc > 0.25) {              // "Hold your fire": the crosshair is on one of OUR pieces
+    bossAimAcc = 0; ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const h = ray.intersectObjects(whiteMeshes(), false)[0];
+    boss.boss.aim(h && pieces[h.object.name].type !== 'King' && h.distance < 60 ? { friendly: true } : null);
+  }
+  boss.update(dt, bossCtx, sec);
+}
+
 // ---------- player ----------
 const player = { pos: new THREE.Vector3(PLAT.x, PLAT.y, PLAT.z), vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform', hp: PLAYER.hp, dead: false, hurtAt: -1e9, invulnUntil: 0 };   // 'platform' -> falling -> 'board'
 const keys = {};
@@ -281,6 +314,7 @@ let actx = null, noise = null;
 function initAudio() {      // on the first click (a user gesture), so the first shot doesn't stall
   actx ??= new (window.AudioContext || window.webkitAudioContext)();
   if (actx.state === 'suspended') actx.resume();
+  boss.attachAudio(actx);
   if (!noise) { noise = actx.createBuffer(1, actx.sampleRate * 0.3, actx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
 }
 function sfx(kind) {
@@ -315,6 +349,7 @@ function doShot() {
   const hit = ray.intersectObjects(pieceMeshes.filter((m) => !pieces[m.name].removed && !pieces[m.name].doomed), false)[0];
   const end = hit ? hit.point.clone() : ray.ray.at(80, new THREE.Vector3());
   lastHit = hit ? `hit ${hit.object.name} on ${pieces[hit.object.name].square}` : 'miss';
+  boss.boss.shot(!!hit);
   if (hit) onPieceHit(hit.object.name, hit);
   // tracer from the muzzle to the impact point
   const start = gun.muzzleWorld(camera);
@@ -339,7 +374,7 @@ function addScore(n) { score += n; scoreEl.firstChild.textContent = score; }
 
 function onPieceHit(name, hit) {
   const p = pieces[name];
-  if (p.type === 'King') { showTarget(p, `${pretty(p)} — can't be shot`); p.flash = 0.25; return; }
+  if (p.type === 'King') { showTarget(p, `${pretty(p)} — can't be shot`); p.flash = 0.25; boss.boss.shotKing(); return; }
   const local = p.mesh.worldToLocal(hit.point.clone());                 // piece-local units; origin = base centre
   const crit = local.z > p.mesh.geometry.boundingBox.max.z * CRIT_FROM;   // geometry is Z-up
   damagePiece(p, DAMAGE * (crit ? CRIT_MULT : 1));
@@ -352,6 +387,7 @@ function damagePiece(p, dmg) {
   const friendly = p.color === PLAYER_SIDE;
   addScore(friendly ? FRIENDLY_HIT : 10 * dmg);
   showTarget(p);
+  if (friendly) boss.boss.friendlyFire(p.type, p.hp <= 0);
   if (p.hp <= 0) removePiece(p, friendly);
 }
 
@@ -359,6 +395,7 @@ function removePiece(p, friendly) {
   p.removed = true; p.dying = 0;
   addScore(friendly ? FRIENDLY_KILL : VALUE[p.type]);
   if (!friendly) gun?.refill(REFILL[p.type] ?? 0);      // objective done (an enemy piece shot off the board): rounds come back (max 36)
+  if (!friendly) boss.boss.pieceKilled(p);                // an enemy piece shot off the board: the boss checks it against his order
   events.dispatchEvent(new CustomEvent('pieceRemoved', { detail: { name: p.name, type: p.type, color: p.color, square: p.square } }));
   p.square = null;
 }
@@ -431,6 +468,7 @@ const hooks = {
     tintFrom.position.set(a.x, 0.04, a.z); tintTo.position.set(b.x, 0.04, b.z);
     tintFrom.visible = tintTo.visible = true;
     // damage zone preview: every square the move sweeps (a knight has none: only its landing square, already red)
+    { const sq = squareAt(player.pos.x, player.pos.z, SQ); boss.boss.warn(mv, player.mode === 'board' && (sq === mv.to || pathSquares(mv).includes(sq))); }   // is the player in the way?
     pathSquares(mv).filter((i) => i !== mv.to).slice(0, pathTints.length).forEach((i, n) => { const w = sqWorld(i); pathTints[n].position.set(w.x, 0.03, w.z); pathTints[n].visible = true; });
   },
   unwarn() { tintFrom.visible = tintTo.visible = false; hidePath(); },
@@ -463,6 +501,7 @@ const hooks = {
     }
   },
   moveEnd(mv) {
+    boss.boss.moveEnd(mv);
     zone = null;                                       // the move is over: nothing hurts any more
     shadowDirty = true;
     for (const e of moveAnim || []) {
@@ -476,6 +515,7 @@ const hooks = {
   gameOver(st) {
     bannerEl.textContent = st.result === 'timeout' ? `${st.reason.toUpperCase()} — ${st.winner} wins` : st.result === 'checkmate' ? `CHECKMATE — ${st.winner} wins` : st.result === 'stalemate' ? 'STALEMATE — draw' : `DRAW — ${st.reason}`;
     bannerEl.classList.add('on');
+    boss.boss.gameOver(st);
     endGame('win', bannerEl.textContent, 'The bots finished their game.', 2600);
   },
 };
@@ -488,6 +528,7 @@ function startGame() {
   const bots = new BotClient(LEVELS.normal);   // search runs in a worker: never blocks a frame
   director = new Director({ brain, choose: (b) => bots.choose(b), hooks, clock: 600 });
   director.start();
+  boss.boss.start();                                       // the boss comes on the radio while you are still on the platform
 }
 
 // the player shot a piece off the board: the brain forgets it and the bots re-think
@@ -501,10 +542,12 @@ function damagePlayer(n) {
   if (player.dead || now < player.invulnUntil) return;
   player.hp = Math.max(0, player.hp - n); player.hurtAt = now; player.invulnUntil = now + PLAYER.iframes;
   hurtEl.style.opacity = 1;
+  boss.boss.hurt(player.hp, PLAYER.hp);
   if (player.hp <= 0) die();
 }
 function die() {
   player.dead = true;
+  boss.boss.failed();
   endGame('fail', 'MISSION FAILED', 'A moving piece crushed you.', 500);
 }
 // A piece hurts only while it MOVES: along its path, or on a knight's landing square. Once per move.
@@ -544,7 +587,7 @@ function step(dt) {
   else if (Math.abs(player.pos.x) <= LIMIT && Math.abs(player.pos.z) <= LIMIT && prevY >= 0) ground = 0;
   if (player.pos.y <= ground) {
     player.pos.y = ground; player.vy = 0; player.onGround = true;
-    if (player.mode === 'platform' && ground === 0) { player.mode = 'board'; if (!drawn && gun) { drawn = true; gun.draw(); } }   // landed: draw the gun
+    if (player.mode === 'platform' && ground === 0) { player.mode = 'board'; boss.boss.landed(); if (!drawn && gun) { drawn = true; gun.draw(); } }   // landed: draw the gun
   } else player.onGround = false;
   // invisible walls round the whole board edge + a catch zone below (zones.js): nobody walks off or hides in a gap
   if (containPlayer(player.pos, { limit: LIMIT, wallTopY: PLAT.y - 0.6, catchY: CATCH_Y, hard: player.mode === 'board', dt }) === 'caught') {
@@ -617,8 +660,9 @@ function showAlert(text, cls) {
 }
 
 const missionEvents = new RandomEvents({ hooks: {
-  change(name) { if (name === 'inspector-telegraph') showAlert('INSPECTOR SWEEP — STAY OUT OF THE LIGHT', 'info'); else if (name === 'inspector-sweep' || name === 'idle') showAlert(''); },
+  change(name) { boss.boss.event(name); if (name === 'inspector-telegraph') showAlert('INSPECTOR SWEEP — STAY OUT OF THE LIGHT', 'info'); else if (name === 'inspector-sweep' || name === 'idle') showAlert(''); },
   fail(kind) {
+    boss.boss.failed();
     if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); muzzleFlash.position.copy(rifle ? rifleMuzzle : drone.position); muzzleFlash.visible = true; setTimeout(() => { muzzleFlash.visible = false; }, 160); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
     else { hurtEl.style.opacity = 1; endGame('fail', 'MISSION FAILED', 'The inspector spotted you in the light.', 1100); }
   },
@@ -742,6 +786,7 @@ function frame(t) {
   if (ready && locked) adaptResolution(raw, t / 1000);
   if (ready && locked && !ended) { if (touch.fire) shoot(); step(dt); director?.update(dt); zoneTick(dt); eventsTick(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
   updateTints(t / 1000);
+  if (ready && (locked || ended)) bossTick(dt, t / 1000);   // keeps talking through the end screen delay, frozen while paused
   updateHpHud(Math.min(0.05, raw / 1000));
   hintEl.classList.toggle('on', locked && player.mode === 'platform');
   updateCamera();
@@ -762,7 +807,7 @@ function frame(t) {
 }
 requestAnimationFrame(frame);
 
-loadAll().then(() => splashDone).then(() => { ready = true; window.game = { missionEvents, endGame, step, damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
+loadAll().then(() => splashDone).then(() => { ready = true; window.game = { boss, missionEvents, endGame, step, damagePlayer, get zone() { return zone; }, get brain() { return brain; }, get director() { return director; }, gun, player, scene, camera, pieces, doShot, damagePiece, events, get score() { return score; } }; msg.textContent = prefersTouch ? 'Tap to play' : 'Click to play'; msg.classList.add('cta'); bar.parentElement.style.display = 'none';
     const chip = (t) => `<span>${t}</span>`;
     document.getElementById('controls').innerHTML = prefersTouch
       ? [chip('Left thumb: move'), chip('Drag right side: look'), chip('FIRE (hold to keep shooting)'), chip('JUMP')].join('')
