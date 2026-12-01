@@ -18,6 +18,16 @@ export class Boss {
    */
   constructor({ hooks = {}, rng = Math.random, config = BOSS } = {}) {
     this.hooks = hooks; this.rng = rng; this.cfg = config;
+    this._init();
+  }
+
+  /** Back to a fresh briefing (RETRY): same hooks, all state cleared. */
+  reset() {
+    this._init();
+    this.hooks.order?.(null);
+  }
+
+  _init() {
     this.now = 0; this.cur = null; this.q = []; this.cool = {}; this.silenceUntil = 0; this.gapUntil = 0;
     this.timers = [];
     this.on = false; this.onBoard = false; this.landings = 0;

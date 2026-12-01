@@ -95,6 +95,9 @@ export class Gun {
     return true;
   }
 
+  /** RETRY: full magazine, gun holstered until the next landing. */
+  reset() { this.ammo = AMMO_MAX; this.shown = false; this.busy = false; this.nextShot = 0; this.flashT = 0; this.kick = 0; }
+
   reload() {}   // no reload: 36 rounds, objectives give them back (see refill)
 
   /** An objective was completed: rounds back, capped at the magazine size. */

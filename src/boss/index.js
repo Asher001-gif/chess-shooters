@@ -22,6 +22,7 @@ export function createBoss({ scene, markerPos, giveAmmo, squareOf }) {
   return {
     boss: logic, voice, view,
     attachAudio: (ctx) => voice.attach(ctx),
+    reset() { logic.reset(); voice.stop(); view.reset(); },          // RETRY without reloading the page
     update(dt, ctx, sec) { logic.update(dt, ctx); view.tick(dt, sec); },
   };
 }

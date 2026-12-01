@@ -196,6 +196,7 @@ async function loadAll() {
   scene.updateMatrixWorld(true);
   const v = new THREE.Vector3();
   for (const p of Object.values(pieces)) { p.mesh.getWorldPosition(v); p.square = worldToSquare(v); }
+  for (const p of pieceList) p.init = { type: p.type, hp: p.maxHp, square: p.square, radius: p.radius, height: p.height, geo: p.mesh.geometry, pos: p.mesh.position.clone(), rot: p.baseRot.clone(), scale: p.baseScale.clone() };   // for RETRY
   shadowDirty = true;
   warmUp();
   console.log('Pieces:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
@@ -286,7 +287,7 @@ overlay.addEventListener('pointerdown', (e) => { lastPointerType = e.pointerType
 overlay.addEventListener('click', () => {
   if (!ready || !overlayArmed) return;
   overlayArmed = false;
-  if (player.dead) { location.reload(); return; }
+  if (player.dead) resetGame();
   initAudio();
   touchMode = lastPointerType === 'touch';
   hintEl.textContent = touchMode ? 'Walk off the platform edge (or tap JUMP) to drop onto the board' : 'Walk off the platform edge (or press Space) to jump down onto the board';
@@ -316,6 +317,73 @@ function initAudio() {      // on the first click (a user gesture), so the first
   if (actx.state === 'suspended') actx.resume();
   boss.attachAudio(actx);
   if (!noise) { noise = actx.createBuffer(1, actx.sampleRate * 0.3, actx.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  loadSamples();
+}
+
+// ---------- danger audio: heartbeat that speeds up with the danger, helicopter rotor by distance, a real shot sound ----------
+const samples = {};      // 'heli' / 'shot' -> AudioBuffer (null = missing: the game still works, just without that sound)
+function loadSamples() {
+  for (const [k, url] of Object.entries({ heli: 'assets/sfx/helicopter.mp3', shot: 'assets/sfx/shot.mp3' })) {
+    if (samples[k] !== undefined) continue; samples[k] = null;
+    fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((ab) => ab && new Promise((res, rej) => actx.decodeAudioData(ab, res, rej)))
+      .then((b) => { samples[k] = b || null; }).catch(() => { samples[k] = null; });
+  }
+}
+function playSample(k, vol = 1) {
+  initAudio(); const b = samples[k]; if (!b) return false;
+  const s = actx.createBufferSource(), g = actx.createGain(); s.buffer = b; g.gain.value = vol; s.connect(g); g.connect(actx.destination); s.start(); return true;
+}
+const pulseEl = document.createElement('div');       // red edge pulse in time with the heartbeat
+pulseEl.style.cssText = 'position:fixed;inset:0;z-index:2;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,rgba(200,0,0,0) 30%,rgba(200,0,0,.8) 100%)';
+document.body.appendChild(pulseEl);
+let tnS = 0, beatT = 0, beatFlash = 0, pulseW = '', hbBus = null;
+function thump(t, f, amp, len) {        // one soft low "lub": a sine that drops in pitch, plus a little upper body so phone speakers can play it
+  hbBus ??= (() => { const g = actx.createGain(); g.connect(actx.destination); return g; })();
+  for (const [fq, a, l, type] of [[f, amp, len, 'sine'], [f * 2.4, amp * 0.3, len * 0.7, 'triangle']]) {
+    const o = actx.createOscillator(), g = actx.createGain(); o.type = type;
+    o.frequency.setValueAtTime(fq, t); o.frequency.exponentialRampToValueAtTime(fq * 0.55, t + l);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, a), t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + l);
+    o.connect(g); g.connect(hbBus); o.start(t); o.stop(t + l + 0.03);
+  }
+}
+let heliSrc = null, heliGain = null, heliPan = null;
+function heliSound(vol, pan) {          // the rotor loop: fades in as the helicopter comes, louder when close, panned to where it is
+  if (!actx || !samples.heli) return;
+  if (vol > 0.01 && !heliSrc) {
+    heliSrc = actx.createBufferSource(); heliSrc.buffer = samples.heli; heliSrc.loop = true;
+    heliGain = actx.createGain(); heliGain.gain.value = 0; heliSrc.connect(heliGain);
+    heliPan = actx.createStereoPanner ? actx.createStereoPanner() : null;
+    if (heliPan) { heliGain.connect(heliPan); heliPan.connect(actx.destination); } else heliGain.connect(actx.destination);
+    heliSrc.start();
+  }
+  if (!heliSrc) return;
+  const t = actx.currentTime; heliGain.gain.setTargetAtTime(vol, t, 0.25); heliPan?.pan.setTargetAtTime(pan, t, 0.2);
+  if (vol <= 0.01 && heliGain.gain.value < 0.01) { try { heliSrc.stop(); } catch { /* already stopped */ } heliSrc.disconnect(); heliSrc = null; }
+}
+const heliPos = { x: 0, y: 21, z: 0 };
+function dangerAudio(dt, on) {          // every frame: the heartbeat follows missionEvents.tension, the rotor follows the helicopter
+  const e = missionEvents, tension = on ? e.tension : 0;
+  tnS += (tension - tnS) * Math.min(1, dt * (tension > tnS ? 5 : 2.5));
+  if (tnS < 0.02 && tension === 0) tnS = 0;
+  if (actx && actx.state === 'running' && tnS > 0.04) {
+    beatT -= dt;
+    if (beatT <= 0) {                   // lub-dub, faster and louder the closer the danger is
+      const iv = 1.05 - 0.72 * tnS, t = actx.currentTime + 0.02, vol = 0.3 + 0.7 * tnS;
+      beatT = iv; thump(t, 62, 0.9 * vol, 0.16); thump(t + Math.min(0.17, iv * 0.3), 52, 0.65 * vol, 0.14); beatFlash = 1;
+    }
+  } else beatT = 0;
+  beatFlash = Math.max(0, beatFlash - dt * 4.5);
+  const w = (tnS > 0.04 ? Math.min(1, tnS * (0.3 + 0.7 * beatFlash) * 1.15) : 0).toFixed(2);
+  if (w !== pulseW) { pulseW = w; pulseEl.style.opacity = w; }
+  let vol = 0, pan = 0;
+  if (on && e.state.startsWith('inspector')) {
+    const dx = e.light.x - player.pos.x, dz = e.light.z - player.pos.z, dy = heliPos.y - player.pos.y, dist = Math.hypot(dx, dy, dz), flat = Math.max(1, Math.hypot(dx, dz));
+    const phase = e.state === 'inspector-telegraph' ? Math.min(1, e.t / EV.inspector.telegraph) : e.state === 'inspector-end' ? 1 - Math.min(1, e.t / EV.inspector.fade) : 1;
+    vol = Math.pow(Math.max(0, 1 - dist / 60), 1.3) * 0.9 * phase;
+    pan = Math.max(-1, Math.min(1, (dx * Math.cos(player.yaw) - dz * Math.sin(player.yaw)) / flat));
+  }
+  heliSound(vol, pan);
 }
 function sfx(kind) {
   initAudio();
@@ -422,7 +490,7 @@ function updatePieces(dt, now) {
 }
 
 // ---------- chess brain + bots (step 4b) ----------
-let brain = null, director = null, moveAnim = null;
+let brain = null, director = null, moveAnim = null, botClient = null;
 const bannerEl = document.getElementById('banner');
 const tintMat = (c) => new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
 const tintFrom = new THREE.Mesh(new THREE.PlaneGeometry(SQ * 0.94, SQ * 0.94), tintMat(0xffc23a));
@@ -525,7 +593,7 @@ function startGame() {
   brain = new Chess(Object.values(pieces).filter((p) => p.square).map((p) => ({ name: p.name, type: p.type, color: p.color, square: p.square })));
   if (!brain.king.White || !brain.king.Black) { console.error('Chess brain: a king is missing, bots disabled'); brain = null; return; }
   if (brain.key().slice(0, 64) !== Chess.standard().key().slice(0, 64)) console.warn('Chess brain: pieces are not on the standard start squares:', Object.values(pieces).map((p) => `${p.name}@${p.square}`).join(' '));
-  const bots = new BotClient(LEVELS.normal);   // search runs in a worker: never blocks a frame
+  const bots = botClient = new BotClient(LEVELS.normal);   // search runs in a worker: never blocks a frame
   director = new Director({ brain, choose: (b) => bots.choose(b), hooks, clock: 600 });
   director.start();
   boss.boss.start();                                       // the boss comes on the radio while you are still on the platform
@@ -665,7 +733,7 @@ const missionEvents = new RandomEvents({ hooks: {
   change(name) { boss.boss.event(name); },          // the DANGER banner follows the state every frame (drawEvents)
   fail(kind) {
     boss.boss.failed();
-    if (kind === 'sniper') { hurtEl.style.opacity = 1; sfx('shot'); muzzleFlash.position.copy(rifle ? rifleMuzzle : drone.position); muzzleFlash.visible = true; setTimeout(() => { muzzleFlash.visible = false; }, 160); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
+    if (kind === 'sniper') { hurtEl.style.opacity = 1; if (!playSample('shot', 1)) sfx('shot'); muzzleFlash.position.copy(rifle ? rifleMuzzle : drone.position); muzzleFlash.visible = true; setTimeout(() => { muzzleFlash.visible = false; }, 160); endGame('fail', 'MISSION FAILED', 'The sniper got you. Hide behind a piece when you are targeted.', 1100); }
     else { hurtEl.style.opacity = 1; endGame('fail', 'MISSION FAILED', 'The inspector spotted you in the light.', 1100); }
   },
 } });
@@ -688,17 +756,17 @@ function drawEvents(sec) {
   if (sn) {
     const lock = st === 'sniper-lock';
     reticle.position.set(e.reticle.x, 0.08, e.reticle.z);
-    reticle.scale.setScalar(lock ? 1.6 - 0.5 * Math.min(1, e.t / 2) : 1.2);
+    reticle.scale.setScalar(lock ? 1.7 - 0.7 * e.tension : 1.2);
     ringA.material.opacity = lock ? 0.6 + 0.4 * Math.sin(sec * 24) : 0.7;
-    if (lock) tmpB.set(player.pos.x, player.pos.y + 1.0, player.pos.z); else tmpB.set(e.reticle.x, 0.08, e.reticle.z);    // what the sniper is aiming at
+    tmpB.set(e.reticle.x, lock ? 0.9 : 0.08, e.reticle.z);    // what the sniper is aiming at: the dot (it chases you, so run and it falls behind)
     drone.position.set(e.sniper.x, e.sniper.y, e.sniper.z);
     if (rifle) {                                          // the rifle hangs far away and high up, pointed at its target
       rifle.object.position.copy(drone.position); rifle.object.lookAt(tmpB);
       tmpA.subVectors(tmpB, drone.position).normalize(); rifleMuzzle.copy(drone.position).addScaledVector(tmpA, rifle.half);
       aimBeam(rifleMuzzle, tmpB, lock ? 1.1 : 0.5);
     } else aimBeam(drone.position, tmpB, lock ? 1.1 : 0.5);
-    laser.material.opacity = lock ? 0.35 + 0.5 * Math.min(1, e.t / 2) : 0.25;
-    if (lock) { if (hiddenNow) showAlert('You are hidden — stay behind cover', 'safe', 'SAFE'); else showAlert('The sniper has you in his scope — hide behind a piece', ''); }
+    laser.material.opacity = lock ? 0.3 + 0.55 * e.tension : 0.25;
+    if (lock) { if (hiddenNow) showAlert('You are hidden — stay behind cover', 'safe', 'SAFE'); else showAlert('The sniper has you in his scope — hide behind a piece or run out of the red dot', ''); }
     else showAlert('The sniper is trying to find you — stay out of the red dot', '');
   }
   lightGrp.visible = ins && e.light.on > 0.01;
@@ -714,13 +782,14 @@ function drawEvents(sec) {
       if (moving) { let d = Math.atan2(dx, dz) - heliYaw; d = Math.atan2(Math.sin(d), Math.cos(d)); heliYaw += d * Math.min(1, dtDraw * 2.5); }
       const rise = st === 'inspector-telegraph' ? 1 - Math.min(1, e.t / EV.inspector.telegraph) : st === 'inspector-end' ? Math.min(1, e.t / EV.inspector.fade) : 0;   // flies in from above, leaves upward
       const y = HELI_Y + rise * rise * 16 + Math.sin(sec * 1.7) * 0.12;
-      heli.object.position.set(e.light.x, y, e.light.z); heli.object.rotation.set(moving ? 0.1 : 0.03, heliYaw, Math.sin(sec * 1.3) * 0.02, 'YXZ');
+      heliPos.y = y; heli.object.position.set(e.light.x, y, e.light.z); heli.object.rotation.set(moving ? 0.1 : 0.03, heliYaw, Math.sin(sec * 1.3) * 0.02, 'YXZ');
       heli.spin(sec); apex = y - heli.belly;
     }
     lightCone.scale.set(r, apex, r); lightCone.position.y = apex / 2;
     lightDisc.material.opacity = 0.42 * on * flash; lightRim.material.opacity = 0.95 * on; lightCone.material.opacity = 0.09 * on * flash;
   }
-  if (st === 'inspector-telegraph' || st === 'inspector-sweep') showAlert('The helicopter is trying to find you — avoid the spotlight', '');
+  if (st === 'inspector-sweep' && e.exposure > 0.05) showAlert('The helicopter has you in the light — get out of it!', '');
+  else if (st === 'inspector-telegraph' || st === 'inspector-sweep') showAlert('The helicopter is trying to find you — avoid the spotlight', '');
   else if (!sn) showAlert('');
   if (st !== 'sniper-lock') hiddenNow = false;
 }
@@ -736,7 +805,37 @@ function endGame(kind, title, sub, delay = 900) {
     endEl.classList.add('show'); document.getElementById('end-retry').focus({ preventScroll: true });
   }, delay);
 }
-function retry() { try { sessionStorage.setItem('ch-retry', '1'); } catch { /* storage blocked */ } location.reload(); }
+// RETRY restarts in place: no page reload, so the audio, the loaded models and the fullscreen / pointer lock all stay.
+function resetGame() {
+  clearTimeout(endTimer); ended = false;
+  endEl.classList.remove('show'); bannerEl.classList.remove('on'); bannerEl.textContent = '';
+  for (const p of pieceList) {                      // every piece back on its start square (promotions undone, shot pieces back)
+    const i = p.init; if (!i) continue;
+    p.type = i.type; p.hp = p.maxHp = i.hp; p.square = i.square; p.radius = i.radius; p.height = i.height;
+    p.removed = false; p.doomed = false; p.dying = 0; p.flash = 0; p.lastHit = -1e9; p.repairT = 0;
+    p.baseScale.copy(i.scale); p.mesh.geometry = i.geo; p.mesh.position.copy(i.pos); p.mesh.rotation.copy(i.rot); p.mesh.scale.copy(i.scale);
+    p.mesh.visible = true; p.mesh.material.emissive.setRGB(0, 0, 0);
+  }
+  shadowDirty = true;
+  botClient?.terminate(); botClient = null; brain = null; director = null; moveAnim = null; zone = null;   // the bots start a fresh game on the first shot / landing
+  tintFrom.visible = tintTo.visible = false; hidePath();
+  for (const c of ['White', 'Black']) { const el = clockEls[c]; el.querySelector('b').textContent = '10:00'; el._t = el._r = el._l = undefined; el.classList.remove('run', 'low'); }
+  started = false; drawn = false; moving = false; lastHit = ''; score = 0; scoreEl.firstChild.textContent = 0;
+  targetEl.classList.remove('on'); targetPiece = null;
+  Object.assign(player, { vy: 0, onGround: true, yaw: 0, pitch: -0.35, mode: 'platform', hp: PLAYER.hp, dead: false, hurtAt: -1e9, invulnUntil: 0 });
+  player.pos.set(PLAT.x, PLAT.y, PLAT.z);
+  gun?.reset();
+  hurtEl.style.opacity = 0; hpW = '';
+  missionEvents.reset(); showAlert(''); hiddenNow = false; for (const o of eventVisuals) o.visible = false;
+  tnS = 0; beatT = 0; pulseW = ''; pulseEl.style.opacity = 0; heliSound(0, 0);
+  boss.reset(); touch.reset(); for (const k of Object.keys(keys)) keys[k] = false;
+  msg.textContent = touchMode ? 'Tap to play' : 'Click to play';
+}
+function retry() {
+  resetGame(); initAudio();
+  if (touchMode) { goFullscreen(); setPlaying(true); }
+  else { try { Promise.resolve(renderer.domElement.requestPointerLock()).catch(() => {}); } catch { /* the overlay asks for a click instead */ } }
+}
 document.getElementById('end-retry').addEventListener('click', retry);
 addEventListener('keydown', (e) => { if (ended && endEl.classList.contains('show') && (e.code === 'Enter' || e.code === 'NumpadEnter')) retry(); });
 
@@ -788,6 +887,7 @@ function frame(t) {
   const raw = t - last, dt = Math.min(0.05, raw / 1000); last = t;
   if (ready && locked) adaptResolution(raw, t / 1000);
   if (ready && locked && !ended) { if (touch.fire) shoot(); step(dt); director?.update(dt); zoneTick(dt); eventsTick(dt); }   // hold FIRE = keep shooting (the gun limits the rate)
+  if (ready) dangerAudio(Math.min(0.1, raw / 1000), locked && !ended);   // heartbeat + rotor (silent while paused / on the end screen)
   updateTints(t / 1000);
   if (ready && (locked || ended)) bossTick(dt, t / 1000);   // keeps talking through the end screen delay, frozen while paused
   updateHpHud(Math.min(0.05, raw / 1000));

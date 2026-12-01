@@ -17,6 +17,8 @@ export class BotClient {
       this.w.onerror = () => this._fail();
     } catch { this._fail(); }
   }
+  /** Stop the worker (RETRY builds a fresh BotClient). */
+  terminate() { try { this.w?.terminate(); } catch { /* already gone */ } this.pending.clear(); }
   _fail() {
     this.broken = true;
     for (const [, p] of this.pending) p.res(chooseMove(p.brain, this.opts));

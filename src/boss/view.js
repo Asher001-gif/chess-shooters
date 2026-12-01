@@ -53,6 +53,12 @@ export class BossView {
   end() { this.speaking = false; this.hold = 1.6; this.box.classList.remove('talk'); }
   cancel() { this.shown = this.full.length; this.speaking = false; this.box.classList.remove('talk'); this.hold = 0.5; }
   setMuted(m) { this.box.classList.toggle('mute', m); }
+  /** RETRY: clear the caption, the order chip and the marker. */
+  reset() {
+    this.full = ''; this.shown = 0; this.drawn = -1; this.hold = 0; this.speaking = false; this.flashT = 0; this.chipKey = ''; this.target = null;
+    this.tx.textContent = ''; this.tx.classList.remove('cur'); this.box.classList.remove('on', 'talk');
+    this.chip.className = ''; this.chip.textContent = ''; this.marker.visible = false;
+  }
   /** The player's current order: a chip under the caption + a marker over the target piece. */
   setOrder(o) {
     this.target = o?.kind === 'piece' ? o.target : null;
